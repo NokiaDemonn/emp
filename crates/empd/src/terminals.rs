@@ -26,14 +26,19 @@ use std::time::Duration;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use emp_protocol::{
-    RpcError, RpcNotification, SpawnSpec, TerminalInfo, TerminalKind, TerminalOpenParams, TerminalOutput,
-    TerminalSnapshot, TerminalState, codes, notifications,
+    RpcError, RpcNotification, SpawnSpec, TerminalInfo, TerminalKind, TerminalOpenParams, TerminalOutput, TerminalSnapshot, TerminalState,
+    codes, notifications,
 };
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::CommandBuilder;
+#[cfg(unix)]
+use portable_pty::{ChildKiller, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{broadcast, watch};
 
 use crate::doctor;
 use crate::state::State;
+
+#[cfg(windows)]
+mod windows;
 
 /// Scrollback kept in memory per terminal for `attach`.
 const RING_BYTES: usize = 1024 * 1024;
@@ -63,11 +68,27 @@ pub struct Terminals {
 
 struct Term {
     info: Mutex<TerminalInfo>,
+    #[cfg(unix)]
     master: Mutex<Box<dyn MasterPty + Send>>,
+    #[cfg(windows)]
+    master: Mutex<Option<windows::Pty>>,
     writer: Mutex<Box<dyn Write + Send>>,
+    #[cfg(unix)]
     killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
     ring: Mutex<Ring>,
     exit: watch::Sender<TerminalState>,
+}
+
+#[cfg(windows)]
+impl Term {
+    fn close_pty(&self) {
+        // Closing the pseudoconsole drains output and can block, so release the mutex first.
+        let pty = self.master.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(pty) = pty {
+            // The job handle also enforces termination on drop, including on daemon failure.
+            let _ = pty.terminate();
+        }
+    }
 }
 
 #[derive(Default)]
@@ -129,8 +150,7 @@ impl Terminals {
     /// Newest first.
     pub fn list(&self) -> Vec<TerminalInfo> {
         let map = self.map.lock().unwrap_or_else(|e| e.into_inner());
-        let mut all: Vec<TerminalInfo> =
-            map.values().map(|t| t.info.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
+        let mut all: Vec<TerminalInfo> = map.values().map(|t| t.info.lock().unwrap_or_else(|e| e.into_inner()).clone()).collect();
         all.sort_by(|a, b| b.created_at.cmp(&a.created_at).then_with(|| b.id.cmp(&a.id)));
         all
     }
@@ -161,10 +181,19 @@ impl Terminals {
     pub fn resize(&self, id: &str, cols: u16, rows: u16) -> Result<(), RpcError> {
         let t = self.get(id)?;
         let (cols, rows) = (clamp(cols), clamp(rows));
+        #[cfg(unix)]
         t.master
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+            .map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
+        #[cfg(windows)]
+        t.master
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .ok_or_else(|| err(codes::INVALID_REQUEST, "terminal has exited"))?
+            .resize(cols, rows)
             .map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
         let mut info = t.info.lock().unwrap_or_else(|e| e.into_inner());
         info.cols = cols;
@@ -175,15 +204,17 @@ impl Terminals {
     /// Running: SIGHUP the process group, SIGKILL after 2 s. Exited: forget it.
     pub fn kill(&self, id: &str) -> Result<(), RpcError> {
         let t = self.get(id)?;
-        let (state, pid) = {
-            let info = t.info.lock().unwrap_or_else(|e| e.into_inner());
-            (info.state, info.pid)
-        };
-        if state == TerminalState::Exited {
+        let info = t.info.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if info.state == TerminalState::Exited {
             self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(id);
             return Ok(());
         }
-        match pid {
+        #[cfg(windows)]
+        if let Some(pty) = t.master.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            pty.terminate().map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
+        }
+        #[cfg(unix)]
+        match info.pid {
             Some(pid) => {
                 signal_group(pid, libc::SIGHUP);
                 let mut exit = t.exit.subscribe();
@@ -201,7 +232,8 @@ impl Terminals {
         Ok(())
     }
 
-    /// Kills every running terminal's process group (daemon shutdown). Synchronous.
+    /// Kills every running terminal's process tree (daemon shutdown). Synchronous.
+    #[cfg(unix)]
     pub fn shutdown(&self) {
         let pids: Vec<u32> = self
             .map
@@ -220,6 +252,17 @@ impl Terminals {
             std::thread::sleep(Duration::from_millis(300));
             for pid in pids {
                 signal_group(pid, libc::SIGKILL);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn shutdown(&self) {
+        for term in self.map.lock().unwrap_or_else(|e| e.into_inner()).values() {
+            if let Some(pty) = term.master.lock().unwrap_or_else(|e| e.into_inner()).as_ref()
+                && let Err(e) = pty.terminate()
+            {
+                tracing::warn!("terminate terminal job: {e}");
             }
         }
     }
@@ -258,17 +301,26 @@ impl Terminals {
             return Err(err(codes::BUSY, format!("at most {MAX_RUNNING} terminals can run at once")));
         }
         let (cols, rows) = (clamp(launch.cols), clamp(launch.rows));
-        let pair = native_pty_system()
-            .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
-            .map_err(|e| err(codes::HARNESS_ERROR, format!("openpty: {e}")))?;
-
         let cmd = command_for(&launch.spec)?;
-        let mut child =
-            pair.slave.spawn_command(cmd).map_err(|e| err(codes::HARNESS_ERROR, format!("spawn {}: {e}", launch.spec.program)))?;
-        drop(pair.slave);
-        let killer = child.clone_killer();
-        let reader = pair.master.try_clone_reader().map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
-        let writer = pair.master.take_writer().map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
+        #[cfg(unix)]
+        let (master, mut child, killer, reader, writer) = {
+            let pair = native_pty_system()
+                .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                .map_err(|e| err(codes::HARNESS_ERROR, format!("openpty: {e}")))?;
+
+            let child =
+                pair.slave.spawn_command(cmd).map_err(|e| err(codes::HARNESS_ERROR, format!("spawn {}: {e}", launch.spec.program)))?;
+            drop(pair.slave);
+            let killer = child.clone_killer();
+            let reader = pair.master.try_clone_reader().map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
+            let writer = pair.master.take_writer().map_err(|e| err(codes::HARNESS_ERROR, e.to_string()))?;
+            (pair.master, child, killer, reader, writer)
+        };
+        #[cfg(windows)]
+        let (master, child, reader, writer) =
+            windows::spawn(&cmd, cols, rows).map_err(|e| err(codes::HARNESS_ERROR, format!("spawn {}: {e:#}", launch.spec.program)))?;
+        #[cfg(windows)]
+        let (reader, writer): (Box<dyn Read + Send>, Box<dyn Write + Send>) = (Box::new(reader), Box::new(writer));
 
         let info = TerminalInfo {
             id: ulid::Ulid::new().to_string(),
@@ -277,7 +329,10 @@ impl Terminals {
             thread_id: launch.thread_id,
             cwd: launch.spec.cwd.clone(),
             command: launch.spec.display.clone(),
+            #[cfg(unix)]
             pid: child.process_id(),
+            #[cfg(windows)]
+            pid: Some(child.pid),
             state: TerminalState::Running,
             exit_code: None,
             cols,
@@ -287,8 +342,12 @@ impl Terminals {
         let (exit, _) = watch::channel(TerminalState::Running);
         let term = Arc::new(Term {
             info: Mutex::new(info.clone()),
-            master: Mutex::new(pair.master),
+            #[cfg(unix)]
+            master: Mutex::new(master),
+            #[cfg(windows)]
+            master: Mutex::new(Some(master)),
             writer: Mutex::new(writer),
+            #[cfg(unix)]
             killer: Mutex::new(killer),
             ring: Mutex::new(Ring::default()),
             exit,
@@ -301,41 +360,63 @@ impl Terminals {
         self.push_state(&info);
 
         // Reader → flusher → ring/log/broadcast.
-        let (tx, rx) = std_mpsc::channel::<Vec<u8>>();
-        std::thread::Builder::new()
-            .name(format!("pty-read-{}", info.id))
-            .spawn(move || read_loop(reader, tx))
-            .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
-        let flusher = Flusher { id: info.id.clone(), term: term.clone(), notify: self.notify.clone(), log, logged: 0 };
-        let flush_handle = std::thread::Builder::new()
-            .name(format!("pty-flush-{}", info.id))
-            .spawn(move || flusher.run(rx))
-            .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
+        let setup = (|| {
+            let (tx, rx) = std_mpsc::channel::<Vec<u8>>();
+            std::thread::Builder::new()
+                .name(format!("pty-read-{}", info.id))
+                .spawn(move || read_loop(reader, tx))
+                .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
+            let flusher = Flusher { id: info.id.clone(), term: term.clone(), notify: self.notify.clone(), log, logged: 0 };
+            let flush_handle = std::thread::Builder::new()
+                .name(format!("pty-flush-{}", info.id))
+                .spawn(move || flusher.run(rx))
+                .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
 
-        // Waiter: reap, let the last output drain, then publish the exit.
-        let notify = self.notify.clone();
-        let dir = self.dir.clone();
-        std::thread::Builder::new()
-            .name(format!("pty-wait-{}", info.id))
-            .spawn(move || {
-                let code = child.wait().ok().map(|s| s.exit_code() as i32);
-                // The reader sees EOF once every process holding the slave has exited; don't
-                // block forever on a background job that keeps it open.
-                let deadline = std::time::Instant::now() + Duration::from_millis(500);
-                while !flush_handle.is_finished() && std::time::Instant::now() < deadline {
-                    std::thread::sleep(Duration::from_millis(10));
-                }
-                let info = {
-                    let mut info = term.info.lock().unwrap_or_else(|e| e.into_inner());
-                    info.state = TerminalState::Exited;
-                    info.exit_code = code;
-                    info.clone()
-                };
-                write_sidecar(&dir, &info);
-                let _ = notify.send(RpcNotification::new(notifications::TERMINAL_STATE, &info));
-                let _ = term.exit.send(TerminalState::Exited);
-            })
-            .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
+            // Waiter: reap, let the last output drain, then publish the exit.
+            let notify = self.notify.clone();
+            let dir = self.dir.clone();
+            let waiter_term = term.clone();
+            std::thread::Builder::new()
+                .name(format!("pty-wait-{}", info.id))
+                .spawn(move || {
+                    let term = waiter_term;
+                    #[cfg(unix)]
+                    let code = child.wait().ok().map(|s| s.exit_code() as i32);
+                    #[cfg(windows)]
+                    let code = {
+                        let code = child.wait().ok();
+                        // Close the job and pseudoconsole before waiting for the output pipe.
+                        // Background processes are terminated even if the shell exits normally.
+                        term.close_pty();
+                        code
+                    };
+                    // The reader sees EOF once every process holding the slave has exited; don't
+                    // block forever on a background job that keeps it open.
+                    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+                    while !flush_handle.is_finished() && std::time::Instant::now() < deadline {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let info = {
+                        let mut info = term.info.lock().unwrap_or_else(|e| e.into_inner());
+                        info.state = TerminalState::Exited;
+                        info.exit_code = code;
+                        info.clone()
+                    };
+                    write_sidecar(&dir, &info);
+                    let _ = notify.send(RpcNotification::new(notifications::TERMINAL_STATE, &info));
+                    term.exit.send_replace(TerminalState::Exited);
+                })
+                .map_err(|e| err(codes::INTERNAL, e.to_string()))?;
+            Ok::<_, RpcError>(())
+        })();
+        if let Err(e) = setup {
+            #[cfg(windows)]
+            term.close_pty();
+            #[cfg(unix)]
+            let _ = self.kill(&info.id);
+            self.map.lock().unwrap_or_else(|e| e.into_inner()).remove(&info.id);
+            return Err(e);
+        }
 
         Ok(info)
     }
@@ -347,13 +428,14 @@ impl Terminals {
 
 /// `terminals.open`: resolves the thread's cwd / resume command, then spawns.
 pub async fn open(state: &State, p: TerminalOpenParams) -> Result<TerminalInfo, RpcError> {
+    #[cfg(windows)]
+    if p.kind == TerminalKind::Resume || (p.kind == TerminalKind::Command && p.thread_id.is_some()) {
+        return Err(err(codes::UNSUPPORTED, "Terminals attached to an external agent session are unavailable on Windows."));
+    }
     let thread = match &p.thread_id {
         Some(id) => {
             let lookup = id.clone();
-            let found = state
-                .with_store(move |s| s.get_thread(&lookup))
-                .await
-                .map_err(|e| err(codes::INTERNAL, format!("{e:#}")))?;
+            let found = state.with_store(move |s| s.get_thread(&lookup)).await.map_err(|e| err(codes::INTERNAL, format!("{e:#}")))?;
             Some(found.ok_or_else(|| err(codes::NOT_FOUND, format!("no thread {id}")))?)
         }
         None => None,
@@ -366,16 +448,17 @@ pub async fn open(state: &State, p: TerminalOpenParams) -> Result<TerminalInfo, 
                 .or_else(|| thread.as_ref().and_then(|t| t.cwd.clone()))
                 .filter(|d| Path::new(d).is_dir())
                 .unwrap_or_else(|| emp_core::paths::home_dir().to_string_lossy().into_owned());
-            let shell = login_shell();
+            let (shell, args) = doctor::default_shell();
+            let shell = shell.to_string_lossy().into_owned();
             let title = format!("Shell · {}", emp_core::store::project_name(&cwd));
             Launch {
                 kind: TerminalKind::Shell,
                 title,
                 thread_id: p.thread_id.clone(),
                 spec: SpawnSpec {
-                    display: format!("{shell} -l"),
+                    display: format!("{shell} {}", args.join(" ")),
                     program: shell,
-                    args: vec!["-l".into()],
+                    args: args.iter().map(|arg| (*arg).into()).collect(),
                     cwd: Some(cwd),
                     env: Vec::new(),
                 },
@@ -404,9 +487,7 @@ pub async fn open(state: &State, p: TerminalOpenParams) -> Result<TerminalInfo, 
         }
     };
     let terminals = state.terminals.clone();
-    tokio::task::spawn_blocking(move || terminals.spawn(launch))
-        .await
-        .map_err(|e| err(codes::INTERNAL, e.to_string()))?
+    tokio::task::spawn_blocking(move || terminals.spawn(launch)).await.map_err(|e| err(codes::INTERNAL, e.to_string()))?
 }
 
 /// The harness TUI resuming `thread`'s session (same command as `threads.resumeCommand`).
@@ -429,14 +510,9 @@ pub fn resume_launch(thread: &emp_protocol::Thread, cols: u16, rows: u16) -> Res
     })
 }
 
-fn login_shell() -> String {
-    std::env::var("SHELL").ok().filter(|s| Path::new(s).exists()).unwrap_or_else(|| "/bin/zsh".into())
-}
-
-/// Builds the PTY command. Harness binaries are resolved with the same search path the doctor
-/// uses, because a launchd-started daemon has a minimal `PATH`.
+/// Builds the PTY command. Harness binaries are resolved with the same search path the doctor uses.
 fn command_for(spec: &SpawnSpec) -> Result<CommandBuilder, RpcError> {
-    let program = if spec.program.contains('/') {
+    let program = if cfg!(unix) && spec.program.contains('/') {
         PathBuf::from(&spec.program)
     } else {
         doctor::which(&spec.program).ok_or_else(|| err(codes::HARNESS_ERROR, format!("{} is not installed", spec.program)))?
@@ -502,10 +578,9 @@ impl Flusher {
         // out of order.
         let mut ring = self.term.ring.lock().unwrap_or_else(|e| e.into_inner());
         let seq = ring.push(batch);
-        let _ = self.notify.send(RpcNotification::new(
-            notifications::TERMINAL_OUTPUT,
-            TerminalOutput { terminal_id: self.id.clone(), data, seq },
-        ));
+        let _ = self
+            .notify
+            .send(RpcNotification::new(notifications::TERMINAL_OUTPUT, TerminalOutput { terminal_id: self.id.clone(), data, seq }));
     }
 
     fn record(&mut self, bytes: &[u8]) {
@@ -536,6 +611,7 @@ fn clamp(n: u16) -> u16 {
     n.clamp(2, 1000)
 }
 
+#[cfg(unix)]
 fn signal_group(pid: u32, sig: libc::c_int) {
     // The child is a session leader (portable-pty calls setsid), so its pgid is its pid.
     unsafe {
@@ -547,6 +623,7 @@ fn signal_group(pid: u32, sig: libc::c_int) {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn terminals() -> (tempfile::TempDir, Terminals, broadcast::Receiver<RpcNotification>) {
         let dir = tempfile::tempdir().unwrap();
         let (tx, rx) = broadcast::channel(4096);
@@ -554,6 +631,7 @@ mod tests {
         (dir, t, rx)
     }
 
+    #[cfg(unix)]
     fn command(program: &str, args: &[&str], cwd: Option<&str>) -> Launch {
         Launch {
             kind: TerminalKind::Command,
@@ -571,14 +649,13 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     async fn wait_exit(t: &Terminals, id: &str) {
         let mut w = t.exit_watch(id).unwrap();
-        tokio::time::timeout(Duration::from_secs(10), w.wait_for(|s| *s == TerminalState::Exited))
-            .await
-            .expect("terminal exits")
-            .unwrap();
+        tokio::time::timeout(Duration::from_secs(10), w.wait_for(|s| *s == TerminalState::Exited)).await.expect("terminal exits").unwrap();
     }
 
+    #[cfg(unix)]
     fn output(rx: &mut broadcast::Receiver<RpcNotification>, id: &str) -> String {
         let mut out = Vec::new();
         while let Ok(n) = rx.try_recv() {
@@ -589,6 +666,7 @@ mod tests {
         String::from_utf8_lossy(&out).into_owned()
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn command_output_and_exit_code() {
         let (dir, t, mut rx) = terminals();
@@ -603,6 +681,7 @@ mod tests {
         assert!(dir.path().join(format!("terminals/{}.json", info.id)).exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn shell_runs_in_cwd_and_accepts_input() {
         let (dir, t, mut rx) = terminals();
@@ -616,6 +695,7 @@ mod tests {
         assert!(t.write(&info.id, &B64.encode("x")).is_err());
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn kill_ends_a_running_process_and_then_forgets_it() {
         let (_dir, t, _rx) = terminals();
@@ -629,6 +709,7 @@ mod tests {
         assert!(t.list().is_empty());
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread")]
     async fn attach_snapshot_matches_pushed_output() {
         let (_dir, t, mut rx) = terminals();

@@ -232,7 +232,7 @@ const SUKI_INSTRUCTIONS: &str = include_str!("suki.md");
 
 fn load_or_create_token(data_dir: &std::path::Path) -> Result<String> {
     let path = paths::token_path(data_dir);
-    if let Ok(existing) = std::fs::read_to_string(&path) {
+    if let Ok(existing) = paths::read_token(data_dir) {
         let t = existing.trim();
         if t.len() >= 32 {
             return Ok(t.to_string());

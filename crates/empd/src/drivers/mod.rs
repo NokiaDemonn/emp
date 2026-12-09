@@ -13,21 +13,29 @@
 //! | Codex | `codex app-server` (JSON-RPC) | native `turn/steer` | EMP queue | `turn/interrupt` (+ pauses an active goal) |
 //! | Antigravity | `agy --print=… --output-format stream-json` per turn (`--conversation <id>` after) | EMP queue | EMP queue | kill the turn |
 
+#[cfg(unix)]
 mod antigravity;
 mod claude;
+#[cfg(unix)]
 pub mod codex;
 pub mod hermes;
 pub(crate) mod pi;
 
 use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::Stdio;
 
 use anyhow::{Context, Result, bail};
 use emp_protocol::{Harness, PartialKind, SessionRef, TranscriptItem};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+#[cfg(unix)]
+use tokio::io::AsyncReadExt;
+use tokio::process::{Child, ChildStdin, ChildStdout};
+#[cfg(unix)]
+use tokio::process::Command;
 use tokio::sync::mpsc;
 
+#[cfg(unix)]
 use crate::doctor;
 
 /// A user message. Attached files are already listed (by path) in `text`; `images` are the
@@ -181,7 +189,7 @@ pub struct DriverHandle {
 }
 
 pub fn supports(harness: Harness) -> bool {
-    matches!(harness, Harness::Pi | Harness::Claude | Harness::Hermes | Harness::Codex | Harness::Antigravity)
+    cfg!(unix) && matches!(harness, Harness::Pi | Harness::Claude | Harness::Hermes | Harness::Codex | Harness::Antigravity)
 }
 
 /// Spawns the driver for `spec.harness`.
@@ -190,7 +198,9 @@ pub fn spawn(spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedReceiver<
         Harness::Pi => pi::spawn(spec),
         Harness::Claude => claude::spawn(spec),
         Harness::Hermes => hermes::spawn(spec),
+        #[cfg(unix)]
         Harness::Codex => codex::spawn(spec),
+        #[cfg(unix)]
         Harness::Antigravity => antigravity::spawn(spec),
         other => bail!("{} has no structured driver yet", other.as_str()),
     }
@@ -206,6 +216,7 @@ pub(crate) struct Proc {
     pub stderr_tail: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
 }
 
+#[cfg(unix)]
 const STDERR_TAIL: usize = 4096;
 
 impl Proc {
@@ -214,6 +225,7 @@ impl Proc {
     }
 
     /// [`Proc::spawn`] with extra environment variables.
+    #[cfg(unix)]
     pub fn spawn_env(program: &str, args: &[String], cwd: &std::path::Path, env: &[(&str, String)]) -> Result<Self> {
         let path = doctor::which(program).with_context(|| format!("{program} is not installed"))?;
         let mut cmd = Command::new(path);
@@ -255,6 +267,11 @@ impl Proc {
         Ok(Self { child, stdin, stdout, pid, stderr_tail })
     }
 
+    #[cfg(windows)]
+    pub fn spawn_env(_: &str, _: &[String], _: &std::path::Path, _: &[(&str, String)]) -> Result<Self> {
+        bail!("Structured agent processes are unavailable on Windows")
+    }
+
     /// Writes one JSON record followed by LF.
     pub async fn send(&mut self, v: &serde_json::Value) -> Result<()> {
         let stdin = self.stdin.as_mut().context("stdin closed")?;
@@ -293,15 +310,19 @@ impl Proc {
     pub async fn shutdown(&mut self) {
         self.stdin.take();
         if tokio::time::timeout(std::time::Duration::from_secs(3), self.child.wait()).await.is_err() {
+            #[cfg(unix)]
             if let Some(pid) = self.pid {
                 kill_group(pid);
             }
+            #[cfg(windows)]
+            let _ = self.child.start_kill();
             let _ = self.child.wait().await;
         }
     }
 }
 
 /// SIGKILL to a driver's process group (it was spawned with `process_group(0)`).
+#[cfg(unix)]
 pub fn kill_group(pid: u32) {
     unsafe {
         libc::killpg(pid as libc::pid_t, libc::SIGKILL);

@@ -349,6 +349,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "ulid",
+ "windows-sys",
 ]
 
 [[package]]
@@ -405,6 +406,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ulid",
+ "windows-sys",
 ]
 
 [[package]]

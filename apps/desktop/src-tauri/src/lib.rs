@@ -1,6 +1,10 @@
+#[cfg(unix)]
+mod daemon;
+#[cfg(windows)]
+#[path = "daemon_windows.rs"]
 mod daemon;
 
-/// Daemon discovery for the window: `{ wsUrl, token }`, starting empd via launchd if needed.
+/// Discover the running daemon or start the bundled one.
 /// Runs off the main thread (it may wait for the daemon to come up).
 #[tauri::command]
 async fn emp_connect() -> Result<daemon::ConnectInfo, String> {
@@ -13,6 +17,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![emp_connect])
         .setup(|_app| {
             // Keep the login item pointing at this installed copy; never blocks the window.
+            #[cfg(unix)]
             std::thread::spawn(|| {
                 if let Err(e) = daemon::install_login_item() {
                     eprintln!("EMP: login item: {e}");

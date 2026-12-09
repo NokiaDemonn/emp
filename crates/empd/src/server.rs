@@ -8,7 +8,9 @@
 //! Every connection must authenticate with `hello` first; notifications are only delivered to
 //! authenticated connections.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -22,8 +24,11 @@ use emp_core::paths::{self, Discovery};
 use emp_protocol::{PROTOCOL_VERSION, RpcRequest, RpcResponse, codes, methods};
 use futures::{SinkExt, Stream, StreamExt};
 use serde_json::Value;
+#[cfg(unix)]
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, UnixListener, UnixStream};
+use tokio::net::TcpListener;
+#[cfg(unix)]
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::mpsc;
 
 use crate::state::State;
@@ -34,34 +39,48 @@ use crate::{importing, rpc};
 const MAX_MESSAGE: usize = 32 * 1024 * 1024;
 
 pub async fn serve(state: State, ws_port: u16, initial_import: bool, web_dir: Option<std::path::PathBuf>) -> Result<()> {
-    let sock_path = paths::socket_path(&state.data_dir);
-    claim_socket(&sock_path).await?;
-    let unix = UnixListener::bind(&sock_path).with_context(|| format!("bind {}", sock_path.display()))?;
-    std::fs::set_permissions(&sock_path, std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    let (sock_path, unix) = {
+        let path = paths::socket_path(&state.data_dir);
+        claim_socket(&path).await?;
+        let unix = UnixListener::bind(&path).with_context(|| format!("bind {}", path.display()))?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        (path, unix)
+    };
 
     let tcp = TcpListener::bind(("127.0.0.1", ws_port)).await.context("bind WebSocket port")?;
     let ws_url = format!("ws://{}/ws", tcp.local_addr()?);
     state.phone.set_listen(tcp.local_addr()?.port(), ws_port != 0);
-    match &web_dir {
-        Some(d) => tracing::info!(web = %d.display(), "serving the web app"),
-        None => tracing::info!("web app not built; phone access shows a notice"),
+    #[cfg(unix)]
+    {
+        match &web_dir {
+            Some(d) => tracing::info!(web = %d.display(), "serving the web app"),
+            None => tracing::info!("web app not built; phone access shows a notice"),
+        }
+        *state.phone.web_dir.lock().unwrap() = web_dir;
+        crate::phone::warm(&state);
     }
-    *state.phone.web_dir.lock().unwrap() = web_dir;
-    crate::phone::warm(&state);
+    #[cfg(windows)]
+    drop(web_dir);
 
     let discovery = Discovery {
         daemon_version: env!("CARGO_PKG_VERSION").into(),
         protocol_version: PROTOCOL_VERSION,
         pid: std::process::id(),
+        #[cfg(unix)]
         socket: sock_path.to_string_lossy().into_owned(),
+        #[cfg(windows)]
+        socket: String::new(), // Windows clients use the authenticated loopback WebSocket.
         ws_url: ws_url.clone(),
         token_path: paths::token_path(&state.data_dir).to_string_lossy().into_owned(),
     };
     paths::write_private(&paths::discovery_path(&state.data_dir), &serde_json::to_vec_pretty(&discovery)?)?;
-    tracing::info!(socket = %sock_path.display(), %ws_url, "empd listening");
+    tracing::info!(%ws_url, "empd listening");
 
+    #[cfg(unix)]
     tokio::spawn(accept_unix(state.clone(), unix));
     crate::live::Live::spawn_reaper(&state);
+    #[cfg(unix)]
     crate::live::Live::spawn_codex_watcher(&state);
     crate::schedules::spawn(&state);
     if initial_import {
@@ -74,17 +93,19 @@ pub async fn serve(state: State, ws_port: u16, initial_import: bool, web_dir: Op
         });
     }
 
-    let app = Router::new()
-        .route("/ws", get(ws_upgrade))
+    let app = Router::new().route("/ws", get(ws_upgrade));
+    #[cfg(unix)]
+    let app = app
         .route("/api/pair", axum::routing::post(pair_redeem))
         .route("/mcp", axum::routing::post(crate::mcp::handle).get(crate::mcp::no_stream))
-        .fallback(get(web_file))
-        .with_state(state.clone());
+        .fallback(get(web_file));
+    let app = app.with_state(state.clone());
     let result = axum::serve(tcp, app).with_graceful_shutdown(shutdown_signal()).await;
 
     state.live.shutdown().await;
     state.terminals.shutdown();
     let _ = std::fs::remove_file(paths::discovery_path(&state.data_dir));
+    #[cfg(unix)]
     let _ = std::fs::remove_file(&sock_path);
     tracing::info!("empd stopped");
     result.map_err(Into::into)
@@ -104,6 +125,7 @@ impl std::fmt::Display for AlreadyRunning {
 impl std::error::Error for AlreadyRunning {}
 
 /// Refuses to start next to a live daemon; removes a stale socket file.
+#[cfg(unix)]
 async fn claim_socket(path: &Path) -> Result<()> {
     if path.exists() {
         if UnixStream::connect(path).await.is_ok() {
@@ -114,6 +136,7 @@ async fn claim_socket(path: &Path) -> Result<()> {
     Ok(())
 }
 
+#[cfg(unix)]
 async fn shutdown_signal() {
     let ctrl_c = tokio::signal::ctrl_c();
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).expect("SIGTERM handler");
@@ -123,8 +146,14 @@ async fn shutdown_signal() {
     }
 }
 
+#[cfg(windows)]
+async fn shutdown_signal() {
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 // ---- Unix socket -----------------------------------------------------------------------------
 
+#[cfg(unix)]
 async fn accept_unix(state: State, listener: UnixListener) {
     loop {
         match listener.accept().await {
@@ -171,7 +200,11 @@ async fn ws_upgrade(AxumState(state): AxumState<State>, headers: HeaderMap, ws: 
 fn request_origin_ok(state: &State, headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) else { return true };
     let header_str = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
-    let ok = origin_allowed(origin, state.phone.tailnet_name().as_deref(), [header_str("host"), header_str("x-forwarded-host")]);
+    let ok = if cfg!(windows) {
+        origin_allowed(origin, None, [None, None])
+    } else {
+        origin_allowed(origin, state.phone.tailnet_name().as_deref(), [header_str("host"), header_str("x-forwarded-host")])
+    };
     if !ok {
         tracing::warn!(%origin, "refused request from foreign origin");
     }
@@ -197,6 +230,7 @@ fn origin_allowed(origin: &str, tailnet: Option<&str>, hosts: [Option<&str>; 2])
 
 // ---- web app + pairing (phone access) ---------------------------------------------------------
 
+#[cfg(unix)]
 async fn pair_redeem(
     AxumState(state): AxumState<State>,
     headers: HeaderMap,
@@ -211,11 +245,13 @@ async fn pair_redeem(
     }
 }
 
+#[cfg(unix)]
 fn no_store() -> [(header::HeaderName, &'static str); 1] {
     [(header::CACHE_CONTROL, "no-store")]
 }
 
 /// Static files from the built web app. Paths never leave the web dir.
+#[cfg(unix)]
 async fn web_file(AxumState(state): AxumState<State>, uri: axum::http::Uri) -> Response {
     let Some(dir) = state.phone.web_dir.lock().unwrap().clone() else {
         return (StatusCode::NOT_FOUND, "EMP's web app isn't built. Run `npm run app` (or `npm run build -w @emp/desktop`).").into_response();
@@ -447,8 +483,11 @@ mod tests {
         let b = State::open(dir.path().to_path_buf()).unwrap().token.clone();
         assert_eq!(a, b);
         assert_eq!(a.len(), 64);
-        let mode = std::fs::metadata(paths::token_path(dir.path())).unwrap().permissions().mode();
-        assert_eq!(mode & 0o777, 0o600);
+        #[cfg(unix)]
+        {
+            let mode = std::fs::metadata(paths::token_path(dir.path())).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
     }
 
     #[test]

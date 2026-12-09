@@ -4,7 +4,7 @@ EMP is a local workspace for coding-agent harnesses and terminals. A Rust daemon
 
 ## Orientation
 
-- Read this file and the relevant package before changing code.
+- Read this file and the relevant package before changing code. For multi-session work, read [PLAN.md](PLAN.md) and [PROGRESS.md](PROGRESS.md), confirm the branch, and leave a progress entry before stopping.
 - Design values live in `design/tokens.json`; interface guidance is in `design/DESIGN.md`.
 - Architecture and embedding constraints are in `design/FOUNDATION.md`.
 - Preserve existing work. Commit or push only when explicitly requested.

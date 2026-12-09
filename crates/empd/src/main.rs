@@ -13,14 +13,20 @@ mod doctor;
 mod drivers;
 mod importing;
 mod live;
+#[cfg(unix)]
 mod mcp;
 mod models;
 mod phone;
 mod rpc;
 mod schedules;
 mod server;
+#[cfg(unix)]
 mod elsewhere;
 mod locate;
+#[cfg(unix)]
+mod servers;
+#[cfg(windows)]
+#[path = "servers_unavailable.rs"]
 mod servers;
 mod state;
 mod terminals;
@@ -34,7 +40,7 @@ use emp_protocol::ImportSourceKind;
 #[derive(Parser)]
 #[command(name = "empd", version, about = "EMP daemon")]
 struct Cli {
-    /// Data directory (default: ~/Library/Application Support/EMP, or $EMP_DATA_DIR).
+    /// Data directory (default: platform user data/EMP, or $EMP_DATA_DIR).
     #[arg(long, global = true)]
     data_dir: Option<PathBuf>,
     #[command(subcommand)]
@@ -72,9 +78,22 @@ async fn main() -> Result<()> {
 
     let cli = Cli::parse();
     let data_dir = cli.data_dir.unwrap_or_else(emp_core::paths::data_dir);
+    let command = cli.command.unwrap_or(Command::Serve { ws_port: 0, no_initial_import: false, web_dir: None });
+    // Claim before State::open: a losing startup must not create/rotate a token or touch SQLite.
+    // Unix retains its existing socket ownership check; Windows has no Unix socket to claim.
+    #[cfg(windows)]
+    let _profile_lock = if matches!(&command, Command::Serve { .. }) {
+        match emp_core::paths::DaemonLock::acquire(&data_dir)? {
+            Some(lock) => Some(lock),
+            None => {
+                tracing::info!("another empd already owns this profile; nothing to do");
+                return Ok(());
+            }
+        }
+    } else { None };
     let state = state::State::open(data_dir)?;
 
-    match cli.command.unwrap_or(Command::Serve { ws_port: 0, no_initial_import: false, web_dir: None }) {
+    match command {
         Command::Serve { ws_port, no_initial_import, web_dir } => match server::serve(state, ws_port, !no_initial_import, phone::resolve_web_dir(web_dir)).await {
             Err(e) if e.downcast_ref::<server::AlreadyRunning>().is_some() => {
                 tracing::info!("{e}; nothing to do");

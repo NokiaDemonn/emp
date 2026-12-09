@@ -1,6 +1,7 @@
 // Dev-server endpoint GET /__emp/connect → { wsUrl, token, daemonVersion, protocolVersion }.
 //
-// Reads empd's discovery file (`$EMP_DATA_DIR` or ~/Library/Application Support/EMP/daemon.json)
+// Reads empd's discovery file ($EMP_DATA_DIR, %LOCALAPPDATA%/EMP on Windows, or
+// ~/Library/Application Support/EMP on macOS)
 // and the token it points to, so the browser dev host can open the daemon WebSocket. Only answers
 // same-machine requests: Host must be 127.0.0.1/localhost (blocks DNS rebinding) and any Origin
 // must be local too. The token is never logged.
@@ -15,7 +16,11 @@ const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost"]);
 const LOCAL_ORIGIN = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/;
 
 export function empDataDir(): string {
-  return process.env.EMP_DATA_DIR || join(homedir(), "Library", "Application Support", "EMP");
+  if (process.env.EMP_DATA_DIR) return process.env.EMP_DATA_DIR;
+  if (process.platform === "win32") {
+    return join(process.env.LOCALAPPDATA || join(homedir(), "AppData", "Local"), "EMP");
+  }
+  return join(homedir(), "Library", "Application Support", "EMP");
 }
 
 function hostname(hostHeader: string | undefined): string {

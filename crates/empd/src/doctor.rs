@@ -28,11 +28,11 @@ pub async fn report(state: &State) -> Result<DoctorReport> {
     for c in checks {
         harnesses.push(c.await?);
     }
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let (shell, _) = default_shell();
     harnesses.push(HarnessStatus {
         harness: Harness::Shell,
-        installed: Path::new(&shell).exists(),
-        path: Some(shell),
+        installed: is_executable(&shell),
+        path: Some(shell.to_string_lossy().into_owned()),
         version: None,
     });
 
@@ -82,31 +82,104 @@ async fn probe(harness: Harness, bin: &'static str) -> HarnessStatus {
     HarnessStatus { harness, installed: true, path: Some(path.to_string_lossy().into_owned()), version }
 }
 
-/// Finds `bin` on `$PATH` plus the usual user install dirs, which a launchd-started daemon
-/// doesn't have on its minimal `PATH`.
+/// Finds an executable shared by the doctor, structured drivers and terminal launches.
 pub fn which(bin: &str) -> Option<PathBuf> {
-    search_dirs().into_iter().map(|d| d.join(bin)).find(|p| is_executable(p))
+    let bin = Path::new(bin);
+    if bin.is_absolute() {
+        return executable_candidate(bin, cfg!(windows)).filter(|p| is_executable(p));
+    }
+    bin.file_name().filter(|name| *name == bin.as_os_str())?;
+    search_dirs().into_iter().filter_map(|d| executable_candidate(&d.join(bin), cfg!(windows))).find(|p| is_executable(p))
+}
+
+fn executable_candidate(path: &Path, windows: bool) -> Option<PathBuf> {
+    if !windows {
+        return Some(path.to_owned());
+    }
+    // ConPTY starts executables directly. Do not implicitly run npm batch or PowerShell shims.
+    match path.extension().and_then(|ext| ext.to_str()) {
+        Some(ext) if ext.eq_ignore_ascii_case("exe") => Some(path.to_owned()),
+        None => Some(path.with_extension("exe")),
+        _ => None,
+    }
 }
 
 pub fn search_dirs() -> Vec<PathBuf> {
     let home = emp_core::paths::home_dir();
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    for extra in [
-        home.join(".local/bin"),
-        home.join(".cargo/bin"),
-        home.join(".bun/bin"),
-        home.join(".npm-global/bin"),
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ] {
+    let extras = [home.join(".local/bin"), home.join(".cargo/bin"), home.join(".bun/bin")];
+    let unix_extras = [home.join(".npm-global/bin"), PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")];
+    for extra in extras.into_iter().chain(unix_extras.into_iter().filter(|_| cfg!(unix))) {
         if !dirs.contains(&extra) {
             dirs.push(extra);
         }
     }
+    if cfg!(windows) {
+        // A relative PATH entry could resolve against the selected project's working directory.
+        dirs.retain(|p| p.is_absolute());
+    }
     dirs
 }
 
+#[cfg(unix)]
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(windows)]
+fn is_executable(p: &Path) -> bool {
+    p.is_file()
+}
+
+#[cfg(unix)]
+pub fn default_shell() -> (PathBuf, &'static [&'static str]) {
+    let shell = std::env::var_os("SHELL").map(PathBuf::from).filter(|p| p.is_absolute() && is_executable(p));
+    (shell.unwrap_or_else(|| PathBuf::from("/bin/zsh")), &["-l"])
+}
+
+#[cfg(windows)]
+pub fn default_shell() -> (PathBuf, &'static [&'static str]) {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).filter(|p| p.is_absolute());
+    let shell = root.unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("System32").join("cmd.exe");
+    (shell, &["/D"])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_lookup_only_accepts_native_executables() {
+        for (name, expected) in [("codex", Some("codex.exe")), ("Claude.ExE", Some("Claude.ExE")), ("pi.cmd", None), ("pi.ps1", None)] {
+            assert_eq!(executable_candidate(Path::new(name), true), expected.map(PathBuf::from));
+        }
+        assert_eq!(executable_candidate(Path::new("my.cli"), false), Some(PathBuf::from("my.cli")));
+    }
+
+    #[test]
+    fn explicit_executable_path_preserves_directory_spaces() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("Program Files");
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join(if cfg!(windows) { "agent.exe" } else { "agent" });
+        std::fs::write(&path, b"fixture, never run").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(which(path.to_str().unwrap()), None);
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(which(path.to_str().unwrap()), Some(path));
+        assert_eq!(which("./agent"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn default_windows_shell_is_system_cmd_without_autorun() {
+        let (shell, args) = default_shell();
+        assert!(shell.is_absolute());
+        assert!(shell.ends_with(Path::new("System32").join("cmd.exe")));
+        assert_eq!(args, ["/D"]);
+    }
 }

@@ -37,9 +37,7 @@ fn home() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    std::env::var_os("EMP_DATA_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join("Library/Application Support/EMP"))
+    emp_core::paths::data_dir()
 }
 
 fn alive(dir: &Path) -> bool {

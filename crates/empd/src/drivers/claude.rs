@@ -416,6 +416,7 @@ mod tests {
     /// Trimmed from a real `claude -p --input-format stream-json …` run (Claude Code 2.1.303).
     const RUN: &str = include_str!("fixtures/claude-stream.jsonl");
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn shutdown_finishes_when_the_harness_stays_alive_after_stdin_eof() {
         let dir = tempfile::tempdir().unwrap();

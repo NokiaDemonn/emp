@@ -31,12 +31,15 @@ const MAX_DRIVERS: usize = 8;
 /// Idle drivers are shut down after this long without activity.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// How often EMP looks for Codex threads working without it.
+#[cfg(unix)]
 const CODEX_WATCH_EVERY: Duration = Duration::from_secs(20);
 /// At most one `Partial` push per thread per this interval.
 const PARTIAL_INTERVAL: Duration = Duration::from_millis(50);
 /// A session file written this recently by something else is treated as in use.
+#[cfg(unix)]
 const ACTIVE_ELSEWHERE: Duration = Duration::from_secs(30);
 /// How long EMP's own writes keep the guard quiet after it last owned a session.
+#[cfg(unix)]
 const OWN_WRITES: Duration = Duration::from_secs(120);
 
 fn err(code: i32, message: impl Into<String>) -> RpcError {
@@ -205,6 +208,7 @@ impl Live {
         self.touched.lock().unwrap_or_else(|e| e.into_inner()).insert(thread_id.to_string(), Instant::now());
     }
 
+    #[cfg(unix)]
     fn recently_owned(&self, thread_id: &str) -> bool {
         self.touched
             .lock()
@@ -248,6 +252,7 @@ impl Live {
 
     /// The thread whose coordinator process holds this MCP key (`pending:…` during its first
     /// turn, until the session exists on disk).
+    #[cfg(unix)]
     pub fn caller(&self, token: &str) -> Option<String> {
         self.grants.lock().unwrap_or_else(|e| e.into_inner()).get(token).and_then(Weak::upgrade).map(|s| s.id())
     }
@@ -260,12 +265,14 @@ impl Live {
     /// Shuts every driver down (daemon exit): close stdin, then kill what's left after 2 s.
     pub async fn shutdown(&self) {
         let sessions: Vec<Arc<Session>> = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect();
+        #[cfg(unix)]
         let mut pids = Vec::new();
         let mut exits = Vec::new();
         for s in &sessions {
             let inner = s.lock();
             if let Some(d) = &inner.driver {
                 let _ = d.cmds.send(DriverCmd::Shutdown);
+                #[cfg(unix)]
                 pids.extend(d.pid);
                 exits.extend(inner.driver_exit.clone());
             }
@@ -276,6 +283,7 @@ impl Live {
             }
         };
         let _ = tokio::time::timeout(Duration::from_secs(2), all).await;
+        #[cfg(unix)]
         for pid in pids {
             drivers::kill_group(pid);
         }
@@ -307,6 +315,7 @@ impl Live {
     }
 }
 
+#[cfg(unix)]
 impl Live {
     /// Codex threads Codex's shared app-server is working on (a goal, a turn from its TUI) get a
     /// driver, so they stream into EMP without the owner sending anything: after an empd
@@ -336,6 +345,7 @@ impl Live {
 
 /// Attaches a driver to the EMP thread of Codex thread `codex_id` unless something holds it
 /// already, it failed before, or it isn't a top-level thread of the default Codex home.
+#[cfg(unix)]
 async fn watch_codex(state: &State, codex_id: &str) -> Result<bool, RpcError> {
     let key = format!("codex:{codex_id}");
     let Some(thread) = state.with_store(move |s| s.thread_by_import_key(&key)).await.map_err(internal)? else {
@@ -360,6 +370,7 @@ async fn watch_codex(state: &State, codex_id: &str) -> Result<bool, RpcError> {
 }
 
 /// `threads.watch`
+#[cfg(unix)]
 pub async fn watch(state: &State, thread_id: &str) -> Result<bool, RpcError> {
     let thread = load_thread(state, thread_id).await?;
     if thread.harness != Harness::Codex || state.live.owner(thread_id) != SessionOwner::None {
@@ -617,6 +628,7 @@ fn refresh(state: &State, thread_id: &str, source: ImportSourceKind) {
 /// Refuses while the session is open outside EMP: a harness process names it on its command
 /// line (`elsewhere.rs`), or its file was written very recently by something else. Two writers
 /// corrupt a session. `force` skips only the file-age check; a holder must be closed first.
+#[cfg(unix)]
 pub async fn guard_elsewhere(state: &State, thread: &Thread, force: bool) -> Result<(), RpcError> {
     // Codex settles it itself: EMP joins the app-server its TUI uses (one live thread, many
     // clients), and Codex refuses a second writer otherwise (`drivers/codex.rs` says so).
@@ -653,6 +665,12 @@ pub async fn guard_elsewhere(state: &State, thread: &Thread, force: bool) -> Res
     Ok(())
 }
 
+#[cfg(windows)]
+pub async fn guard_elsewhere(_: &State, _: &Thread, _: bool) -> Result<(), RpcError> {
+    Err(err(codes::UNSUPPORTED, "Session ownership checks for external agents are unavailable on Windows."))
+}
+
+#[cfg(unix)]
 fn harness_name(h: Harness) -> &'static str {
     match h {
         Harness::Pi => "pi",
@@ -667,6 +685,7 @@ fn harness_name(h: Harness) -> &'static str {
 }
 
 /// `threads.holders`
+#[cfg(unix)]
 pub async fn holders(state: &State, thread_id: &str) -> Result<Vec<emp_protocol::SessionHolder>, RpcError> {
     let thread = load_thread(state, thread_id).await?;
     if state.live.owner(thread_id) == SessionOwner::Driver {
@@ -678,6 +697,7 @@ pub async fn holders(state: &State, thread_id: &str) -> Result<Vec<emp_protocol:
 }
 
 /// `threads.closeElsewhere`: the owner asked EMP to close the session's other window.
+#[cfg(unix)]
 pub async fn close_elsewhere(state: &State, thread_id: &str) -> Result<emp_protocol::CloseElsewhereResult, RpcError> {
     let thread = load_thread(state, thread_id).await?;
     let (closed, remaining) = crate::elsewhere::close(&thread.session).await;
@@ -1060,6 +1080,9 @@ pub fn reported_context(state: &State, thread_id: &str) -> Option<emp_protocol::
 
 /// `threads.start`: a new session with an agent, first message included.
 pub async fn start(state: &State, p: ThreadStartParams) -> Result<Thread, RpcError> {
+    if cfg!(windows) {
+        return Err(err(codes::UNSUPPORTED, "Structured agents are unavailable on Windows."));
+    }
     let mut msg = message(state, &p.text, p.attachments.as_deref())?;
     let agent_id = p.agent_id.clone();
     let agent = state

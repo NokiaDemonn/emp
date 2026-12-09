@@ -46,6 +46,9 @@ pub fn hello(state: &State, raw: Value) -> Result<(Value, Option<String>), RpcEr
     let device = if constant_time_eq(p.token.as_bytes(), state.token.as_bytes()) {
         None
     } else {
+        if cfg!(windows) {
+            return Err(error(codes::NOT_AUTHENTICATED, "invalid token"));
+        }
         Some(state.phone.device_for(&p.token).ok_or_else(|| error(codes::NOT_AUTHENTICATED, "invalid token"))?)
     };
     if p.protocol_version != PROTOCOL_VERSION {
@@ -64,6 +67,17 @@ pub fn hello(state: &State, raw: Value) -> Result<(Value, Option<String>), RpcEr
 
 /// Handles one authenticated request.
 pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
+    #[cfg(windows)]
+    if matches!(method,
+        methods::THREADS_START | methods::THREADS_SEND | methods::THREADS_RESUME_COMMAND |
+        methods::THREADS_HOLDERS | methods::THREADS_WATCH | methods::THREADS_CLOSE_ELSEWHERE |
+        methods::THREADS_TAKEOVER | methods::COMMANDS_LIST | methods::COMMANDS_RUN |
+        methods::MODELS_LIST | methods::ATTACHMENTS_LOCATE_FILE | methods::ATTACHMENTS_LOCATE_FOLDER |
+        methods::PHONE_STATUS | methods::PHONE_ENABLE | methods::PHONE_DISABLE | methods::PHONE_PAIR |
+        methods::DEVICES_REVOKE | methods::SCHEDULES_EXTERNAL
+    ) {
+        return Err(error(codes::UNSUPPORTED, format!("{method} is unavailable on Windows.")));
+    }
     match method {
         methods::HELLO => Err(error(codes::INVALID_REQUEST, "already authenticated")),
         methods::DOCTOR => ok(doctor::report(state).await.map_err(internal)?),
@@ -97,6 +111,7 @@ pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
             }
             ok(crate::locate::folder(&p.name, &p.entries, &roots).await)
         }
+        #[cfg(unix)]
         methods::ATTACHMENTS_LOCATE_FILE => {
             let p: emp_protocol::LocateFileParams = required(raw)?;
             let Some(path) = crate::locate::file(&p.name, p.size, p.modified).await else { return ok(None::<emp_protocol::Attachment>) };
@@ -290,14 +305,17 @@ pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
             let p: ThreadIdParams = required(raw)?;
             ok(live::goal(state, &p.thread_id).await?)
         }
+        #[cfg(unix)]
         methods::THREADS_HOLDERS => {
             let p: ThreadIdParams = required(raw)?;
             ok(live::holders(state, &p.thread_id).await?)
         }
+        #[cfg(unix)]
         methods::THREADS_WATCH => {
             let p: ThreadIdParams = required(raw)?;
             ok(live::watch(state, &p.thread_id).await?)
         }
+        #[cfg(unix)]
         methods::THREADS_CLOSE_ELSEWHERE => {
             let p: ThreadIdParams = required(raw)?;
             ok(live::close_elsewhere(state, &p.thread_id).await?)

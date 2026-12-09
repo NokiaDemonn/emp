@@ -49,6 +49,7 @@ pub fn save(root: &Path, p: &AttachmentUploadParams) -> Result<Attachment> {
 }
 
 /// Attaches a file that's already on this Mac, without copying it.
+#[cfg(unix)]
 pub fn link(root: &Path, file: &Path) -> Result<Attachment> {
     let meta = std::fs::metadata(file).with_context(|| format!("{} is gone", file.display()))?;
     if !meta.is_file() {
@@ -69,10 +70,15 @@ pub fn link(root: &Path, file: &Path) -> Result<Attachment> {
     })
 }
 
+#[cfg(unix)]
 fn restrict(path: &Path, mode: u32) {
     use std::os::unix::fs::PermissionsExt;
     let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode));
 }
+
+// New files already inherit access from the protected Windows profile.
+#[cfg(windows)]
+fn restrict(_: &Path, _: u32) {}
 
 /// Looks up uploads by id. Only ids this daemon issued resolve, so a client can't point an
 /// agent at an arbitrary file.
@@ -172,6 +178,7 @@ mod tests {
         assert_eq!(message("", &got[1..]).text, format!("[Attached: {}]", notes.path));
     }
 
+    #[cfg(unix)]
     #[test]
     fn files_on_disk_are_linked_not_copied() {
         let dir = tempfile::tempdir().unwrap();
