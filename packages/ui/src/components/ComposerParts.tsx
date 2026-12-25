@@ -1,16 +1,64 @@
 // Composer add-ons shared by the thread and New thread composers: attached files (drop, paste,
 // paperclip) and the slash command menu.
 
-import { useCallback, useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
 import type { Harness, SlashCommand } from "@emp/protocol";
 import { carriesFiles, formatSize, prepareFile, splitTransfer, transferFiles, type DroppedFolder } from "../lib/attach";
 import { scheduleDone, scheduledBy, shortPath } from "../lib/format";
-import { useWorkspace, useWorkspaceStore } from "../store/context";
+import { filePreview } from "../preview/model";
+import { useHost, useWorkspace, useWorkspaceStore } from "../store/context";
 import type { DraftFile, DraftFolder } from "../store/workspace";
 import { IconClock, IconClose, IconFile, IconFolder, IconPaperclip } from "./icons";
 import { Markdown } from "./Markdown";
+import { useCompact } from "./PhoneSheet";
 
 const NO_FILES: DraftFile[] = [];
+
+function fitText(el: HTMLTextAreaElement) {
+  el.style.height = "auto";
+  el.style.height = `${el.scrollHeight}px`;
+}
+
+/** Fit on edits and rotation. Keep the input and send row above the keyboard
+ * when a file, command menu or queue takes up the remaining space. */
+export function useComposerHeight(input: RefObject<HTMLTextAreaElement | null>, text: string, enabled = true) {
+  const compact = useCompact();
+  useLayoutEffect(() => {
+    if (input.current) fitText(input.current);
+  }, [input, text, enabled]);
+
+  useLayoutEffect(() => {
+    const el = input.current;
+    if (!el) return;
+    const row = el.closest(".emp-composer__row");
+    const scroller = compact && (el.closest(".emp-suki__foot") ?? el.closest(".emp-composer"));
+    let width = el.clientWidth;
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!scroller && width === el.clientWidth) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (width !== el.clientWidth) {
+          width = el.clientWidth;
+          fitText(el);
+        }
+        if (scroller && row && scroller.scrollHeight > scroller.clientHeight) {
+          const bottom = row.getBoundingClientRect().bottom - scroller.getBoundingClientRect().bottom;
+          if (bottom > 0) scroller.scrollTop += Math.ceil(bottom);
+        }
+      });
+    });
+    observer.observe(el);
+    if (scroller && row?.parentElement) {
+      observer.observe(scroller);
+      observer.observe(row.parentElement);
+    }
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, [input, compact, enabled]);
+}
 
 /** Adds files to a composer's draft (read, shrunk if huge, uploaded). */
 export function useAddFiles(draft: string) {
@@ -66,15 +114,19 @@ export function ReplyText({ text, limit }: { text: string; limit?: number }) {
 
 /** The files and folders a sent message carries, under its text. */
 export function MessageFiles({ files }: { files: string[] }) {
+  const host = useHost();
+  const store = useWorkspaceStore();
   if (!files.length) return null;
   return (
     <div className="emp-msg__files">
-      {files.map((path) => (
-        <span key={path} className="emp-msg__file" title={path}>
-          {path.endsWith("/") ? <IconFolder /> : <IconFile />}
-          <span className="emp-truncate">{path.replace(/\/$/, "").split("/").pop()}</span>
-        </span>
-      ))}
+      {files.map((path, i) => {
+        const file = host.preview && host.openFile && filePreview(path);
+        const label = <>{path.endsWith("/") ? <IconFolder /> : <IconFile />}
+          <span className="emp-truncate">{path.replace(/\/$/, "").split("/").pop()}</span></>;
+        return file
+          ? <button key={i} type="button" className="emp-msg__file" title={path} onClick={() => store.getState().openPreview(file)}>{label}</button>
+          : <span key={i} className="emp-msg__file" title={path}>{label}</span>;
+      })}
     </div>
   );
 }
@@ -118,7 +170,9 @@ export function useFileDrop(draft: string, folderUse: DraftFolder["use"] = "cont
 /** Paste handler for the textarea: pasted files (screenshots) attach; text pastes as usual. */
 export function usePasteFiles(draft: string) {
   const add = useAddFiles(draft);
+  const choose = useWorkspace((s) => s.chooseMemory);
   return (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (e.clipboardData.getData("text/plain")) choose(draft, { external: true });
     const files = transferFiles(e.clipboardData);
     if (files.length) {
       e.preventDefault();
@@ -129,9 +183,15 @@ export function usePasteFiles(draft: string) {
 
 export function useDraft(draft: string) {
   const files = useWorkspace((s) => s.drafts[draft] ?? NO_FILES);
+  const text = useWorkspace((s) => s.draftTexts[draft] ?? "");
+  const setDraftText = useWorkspace((s) => s.setDraftText);
+  const clearDraft = useWorkspace((s) => s.clearDraft);
   const ready = files.filter((f) => f.status === "ready");
   return {
     files,
+    text,
+    setText: (value: string) => setDraftText(draft, value),
+    sent: () => clearDraft(draft, { text, files: ready }),
     ids: ready.filter((f) => f.id).map((f) => f.id!),
     /** Folders handed over as context (their `[Attached: …/]` lines go in the text). */
     folders: ready.filter((f) => f.folder?.use === "context" && f.folder.path).map((f) => f.folder!.path!),
@@ -243,7 +303,7 @@ function FolderChip({ draft, f, agentId, grants }: { draft: string; f: DraftFile
  */
 /** `grants`: a context folder also becomes one the agent may use (Claude chats). */
 export function DraftFiles({ draft, agentId, grants }: { draft: string; agentId?: string | null; grants?: boolean }) {
-  const { files } = useDraft(draft);
+  const files = useWorkspace((s) => s.drafts[draft] ?? NO_FILES);
   const remove = useWorkspace((s) => s.removeDraftFile);
   if (!files.length) return null;
   return (
@@ -295,6 +355,7 @@ const MENU_MAX = 50;
  * highlighted command, Esc closes.
  */
 export function useSlashMenu(harness: Harness | null, agentId: string | null, text: string, setText: (t: string) => void, run: (text: string) => void) {
+  const compact = useCompact();
   const loadCommands = useWorkspace((s) => s.loadCommands);
   const api = useWorkspaceStore();
   const key = harness ? `${harness}:${agentId ?? ""}` : "";
@@ -338,7 +399,7 @@ export function useSlashMenu(harness: Harness | null, agentId: string | null, te
       setText(`/${pick.name} `);
       return true;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!compact || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       run(`/${pick.name}`);
       return true;

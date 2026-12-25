@@ -145,7 +145,8 @@ function ServerRow({ server: d }: { server: DevServer }) {
   const showSection = useWorkspace((s) => s.showSection);
   const focusTerminal = useWorkspace((s) => s.focusTerminal);
   const inUse = d.connections > 0;
-  const openable = d.kind === "dev" && host.openExternal;
+  const openPreview = useWorkspace((s) => s.openPreview);
+  const openable = d.kind === "dev" && (host.preview || host.openExternal);
   const stopping = op?.state === "stopping";
   const folder = d.kind === "dev" ? projectFolder(d.cwd) : null;
   const detail = [folder ? d.name : null, d.cwd && d.cwd !== "/" ? shortPath(d.cwd, 56) : null].filter(Boolean).join("  ·  ");
@@ -171,7 +172,11 @@ function ServerRow({ server: d }: { server: DevServer }) {
       <span className="emp-server__ports">
         {d.ports.slice(0, 3).map((port) =>
           openable ? (
-            <button key={port} type="button" className="emp-server__port" title={`Open http://localhost:${port}`} onClick={() => host.openExternal?.(`http://localhost:${port}`)}>
+            <button key={port} type="button" className="emp-server__port" title={`Open http://localhost:${port}`} onClick={(event) => {
+              const value = "http://localhost:" + port;
+              if (host.preview && !event.metaKey && !event.ctrlKey && !event.shiftKey) openPreview({ kind: "web", value });
+              else void host.openExternal?.(value);
+            }}>
               :{port}
             </button>
           ) : (

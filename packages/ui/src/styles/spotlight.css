@@ -1,0 +1,250 @@
+/* The banner stack scrolls independently so search and threads stay reachable. */
+.emp-root .emp-spotlight {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  min-height: 0;
+  max-height: 36%;
+  margin: var(--emp-spacing-3) var(--emp-spacing-2) 0;
+}
+
+.emp-root .emp-spotlight > .emp-label { flex: none; }
+.emp-root .emp-spotlight__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--emp-spacing-2);
+  padding-block: var(--emp-spacing-1);
+  scroll-padding-block: var(--emp-spacing-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.emp-root .emp-spotlight[data-drop] {
+  outline: var(--emp-radius-small) dashed var(--emp-color-accent);
+  background: var(--emp-color-accent-soft);
+}
+
+/* Each pin uses one square sheet of the window rail's glass. Keep the
+   reflection behind the ink and let the sidebar supply the base colour. */
+.emp-root .emp-pin {
+  --emp-pin-color: var(--emp-color-accent);
+  --emp-pin-tint: 5%;
+  --emp-pin-action: var(--emp-spacing-6);
+  position: relative;
+  isolation: isolate;
+  flex: none;
+  width: 100%;
+  color: var(--emp-color-strong);
+}
+
+.emp-root .emp-pin__glass {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--emp-pin-color) calc(var(--emp-pin-tint) + var(--emp-pin-hover, 0%)), var(--emp-pin-base, transparent));
+  background-image:
+    var(--emp-window-reflection),
+    linear-gradient(180deg, color-mix(in srgb, var(--emp-color-strong) 4%, transparent), transparent);
+  background-size: 160% 100%, 100% 100%;
+  background-position: center;
+  -webkit-backdrop-filter: blur(var(--emp-spacing-4)) saturate(115%);
+  backdrop-filter: blur(var(--emp-spacing-4)) saturate(115%);
+}
+
+.emp-root[data-tone="dark"] .emp-pin { --emp-pin-tint: 7%; }
+.emp-root[data-tone="dark"][data-light-accent] .emp-pin:not([data-tint]),
+.emp-root[data-tone="dark"] .emp-pin[data-tint="light"] { --emp-pin-tint: 5%; }
+
+/* The active chat picks up the rail colour on just the leading edge.
+   A custom tint still colours the rest of the pane. */
+.emp-root .emp-pin[data-selected] .emp-pin__glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, transparent, var(--emp-color-accent) 15% 85%, transparent) left center / var(--emp-radius-small) 100% no-repeat,
+    linear-gradient(90deg, color-mix(in srgb, var(--emp-color-accent) 10%, transparent), transparent 55%);
+}
+
+.emp-root .emp-pin__glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--emp-color-on-accent);
+  opacity: var(--emp-pin-veil, 0);
+}
+.emp-root[data-tone="dark"] .emp-pin__glass::after { filter: brightness(0); }
+
+.emp-root .emp-pin__open {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--emp-spacing-1);
+  width: 100%;
+  min-height: calc(var(--emp-spacing-7) + var(--emp-spacing-3));
+  padding: calc(var(--emp-spacing-2) + var(--emp-radius-small)) var(--emp-spacing-3);
+}
+.emp-root button.emp-pin__open { padding-right: calc(var(--emp-pin-action) + var(--emp-spacing-2)); }
+
+.emp-root .emp-pin__meta {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-1);
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--emp-type-size-xs);
+  /* Strengthen the small label on backgrounds near the light/dark threshold. */
+  color: color-mix(in srgb, currentColor calc(86% + 28% * var(--emp-pin-veil, 0)), transparent);
+}
+.emp-root .emp-pin__meta > :first-child { text-transform: capitalize; }
+.emp-root .emp-pin__meta > :last-child { flex: none; }
+
+.emp-root .emp-pin__title {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-size: var(--emp-type-size-md);
+  font-weight: var(--emp-type-weight-medium);
+  letter-spacing: var(--emp-type-tracking-tight);
+  line-height: var(--emp-type-line-height-tight);
+}
+
+.emp-root .emp-pin__edit {
+  position: absolute;
+  inset: 0 var(--emp-spacing-1) 0 auto;
+  margin-block: auto;
+  display: grid;
+  place-items: center;
+  width: var(--emp-pin-action);
+  height: var(--emp-pin-action);
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-lg);
+  line-height: 1;
+}
+
+.emp-root .emp-pin--empty {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-2);
+  min-height: calc(var(--emp-spacing-6) + var(--emp-spacing-3));
+  padding-inline: var(--emp-spacing-3);
+  font-weight: var(--emp-type-weight-medium);
+  background: color-mix(in srgb, var(--emp-color-panel) 95%, var(--emp-color-strong));
+  color: var(--emp-color-secondary);
+}
+.emp-root[data-tone="dark"] .emp-pin--empty { background: var(--emp-color-background); }
+
+.emp-root .emp-pin > button:focus-visible,
+.emp-root .emp-pin--empty:focus-visible {
+  outline: var(--emp-radius-small) solid currentColor;
+  outline-offset: calc(-1 * var(--emp-radius-small));
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .emp-root .emp-pin__glass {
+    --emp-pin-base: var(--emp-color-panel);
+    background-image: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  /* The editor dialog is nested in the pin and can leave its parent hovered. */
+  .emp-root .emp-pin:has(> button:hover) > .emp-pin__glass {
+    --emp-pin-hover: 3%;
+  }
+  .emp-root .emp-pin--empty:hover,
+  .emp-root .emp-pin__edit:hover {
+    color: var(--emp-color-strong);
+    background-color: color-mix(in srgb, currentColor 6%, transparent);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .emp-root .emp-pin__glass,
+  .emp-root .emp-pin__edit { transition: background-color var(--emp-motion-fast) var(--emp-motion-ease); }
+}
+
+.emp-root .emp-thread-dialog {
+  padding: 0;
+  width: calc(var(--emp-layout-field) * 2 + var(--emp-spacing-7));
+  max-width: 90%;
+  max-height: 85%;
+  border: 1px solid var(--emp-color-line-strong);
+  border-radius: var(--emp-radius-large);
+  box-shadow: var(--emp-shadow-popover);
+  color: var(--emp-color-text);
+  background: var(--emp-color-background);
+}
+.emp-root .emp-thread-dialog::backdrop { background: var(--emp-scrim, color-mix(in srgb, var(--emp-color-strong) 22%, transparent)); }
+.emp-root .emp-thread-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--emp-spacing-3) var(--emp-spacing-4);
+  border-bottom: 1px solid var(--emp-color-line);
+  font-size: var(--emp-type-size-body);
+}
+
+.emp-root .emp-thread-editor,
+.emp-root .emp-thread-picker { padding: var(--emp-spacing-4); }
+.emp-root[data-tone="dark"] .emp-thread-editor .emp-link,
+.emp-root[data-light-accent]:not([data-tone]) .emp-thread-editor .emp-link {
+  color: color-mix(in srgb, var(--emp-color-accent) 50%, var(--emp-color-strong));
+}
+.emp-root[data-light-accent] .emp-thread-editor .emp-button--primary { color: var(--emp-color-strong); }
+.emp-root[data-tone="dark"][data-light-accent] .emp-thread-editor .emp-button--primary { color: var(--emp-color-on-send); }
+.emp-root .emp-thread-editor__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--emp-spacing-2);
+  margin-top: var(--emp-spacing-4);
+}
+
+.emp-root .emp-thread-picker__results {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  margin-top: var(--emp-spacing-2);
+  height: var(--emp-layout-list);
+}
+.emp-root .emp-thread-picker__results p {
+  padding: var(--emp-spacing-3);
+  color: var(--emp-color-muted);
+}
+
+.emp-root[data-compact] .emp-sheet .emp-thread-picker__results .emp-menu__item { flex: none; }
+.emp-root[data-compact] .emp-spotlight { max-height: 31%; margin-top: var(--emp-spacing-1); }
+.emp-root[data-compact] .emp-spotlight > .emp-label { height: var(--emp-spacing-6); }
+.emp-root[data-compact] .emp-pin { --emp-pin-action: var(--emp-touch); }
+.emp-root[data-compact] .emp-thread-editor,
+.emp-root[data-compact] .emp-thread-picker { padding: var(--emp-spacing-1); }
+.emp-root[data-compact] .emp-thread-editor .emp-link { min-height: var(--emp-touch); }
+.emp-root[data-compact] :is(.emp-thread-title__label, .emp-pin-colour) .emp-link {
+  margin-block: calc(-1 * var(--emp-spacing-2));
+}
+.emp-root[data-compact][data-short] .emp-spotlight { max-height: calc(var(--emp-spacing-7) * 3); }
+
+.emp-root .emp-thread-title {
+  display: grid;
+  gap: var(--emp-spacing-2);
+}
+.emp-root .emp-thread-editor > .emp-pin + .emp-thread-title,
+.emp-root .emp-pin-colour { margin-top: var(--emp-spacing-4); }
+.emp-root .emp-pin-colour,
+.emp-root .emp-thread-title__label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--emp-spacing-2);
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
+}
+.emp-root .emp-thread-title .emp-input { min-width: 0; }
+.emp-root .emp-thread-title [role="alert"] { color: var(--emp-color-error); font-size: var(--emp-type-size-sm); }
+.emp-root .emp-thread-editor > p { margin-top: var(--emp-spacing-2); color: var(--emp-color-secondary); }
+.emp-root .emp-thread-editor > [role="alert"] { color: var(--emp-color-error); }

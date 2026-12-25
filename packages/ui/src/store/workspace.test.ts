@@ -1,4 +1,7 @@
-import { EmpClient } from "@emp/client";
+import { EmpClient, EmpRpcError } from "@emp/client";
+import { RPC_ERROR_CODES } from "@emp/protocol";
+import type { PreviewHost } from "../host";
+import { threadTitle } from "./threadTitles";
 import { MockServer, createDemoFixture } from "@emp/client/mock";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -7,6 +10,7 @@ import {
   createWorkspaceStore,
   hasMoreThreads,
   initialWorkspaceState,
+  newThreadAgent,
   newThreadProject,
   pageContext,
   summarizeImport,
@@ -20,10 +24,9 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
-async function setup(server = new MockServer({ importStepMs: 0 })) {
-  const prefs = new Map<string, unknown>();
+async function setup(server = new MockServer({ importStepMs: 0 }), prefs = new Map<string, unknown>(), preview?: PreviewHost) {
   const notify = vi.fn();
-  const host = { notify, prefs: { get: async (k: string) => prefs.get(k), set: async (k: string, v: unknown) => void prefs.set(k, v) } };
+  const host = { notify, preview, prefs: { get: async (k: string) => prefs.get(k), set: async (k: string, v: unknown) => void prefs.set(k, v) } };
   const client = new EmpClient(server.factory, { token: "t", client: { kind: "browser", version: "test" } });
   const store = createWorkspaceStore(client, host);
   const stop = store.getState().start();
@@ -40,6 +43,54 @@ async function until(store: WorkspaceStore, pred: (s: ReturnType<WorkspaceStore[
   }
   throw new Error("condition not reached");
 }
+
+describe("Preview", () => {
+  const viewer: PreviewHost = { mount: vi.fn() };
+  const site = { kind: "web", value: "http://localhost:4321/" } as const;
+  const pdf = { kind: "file", value: "/work/example.pdf" } as const;
+
+  it("does not create a viewer on hosts without the capability", async () => {
+    const { store } = await setup();
+    store.getState().openPreview(site);
+    expect(store.getState().previews).toEqual({});
+  });
+
+  it("keeps navigation and draft text local to a tab and removes its preview on close", async () => {
+    const { store } = await setup(undefined, undefined, viewer);
+    const s = store.getState;
+    await s().openThread("t-001");
+    s().setDraftText("t-001", "Unsent changes");
+    s().openPreview(site);
+    s().openPreview(pdf);
+    s().stepPreview(-1);
+    s().stepPreview(-1);
+    expect(s().previews["t:t-001"]).toEqual({ entries: [site, pdf], index: 0 });
+    await s().openThread("t-002");
+    expect(s().previews[s().activeTab]).toBeUndefined();
+    s().openPreview(pdf);
+    await s().openThread("t-001");
+    s().stepPreview(1);
+    expect(s().previews["t:t-001"]?.index).toBe(1);
+    expect(s().draftTexts["t-001"]).toBe("Unsent changes");
+    s().closePreview();
+    expect(s().previews["t:t-001"]).toBeUndefined();
+    expect(s().previews["t:t-002"]?.entries).toEqual([pdf]);
+    s().closeTab("t:t-002");
+    expect(s().previews).toEqual({});
+  });
+
+  it("moves a new chat’s preview to the created thread only after a successful send", async () => {
+    const { store } = await setup(undefined, undefined, viewer);
+    const s = store.getState;
+    s().setNewThreadOpen(true);
+    s().openPreview(site);
+    expect(await s().startThread("missing", "try", null)).toBe(false);
+    expect(s().previews.new?.entries).toEqual([site]);
+    expect(await s().startThread("a-studio", "try", null)).toBe(true);
+    expect(s().previews.new).toBeUndefined();
+    expect(s().previews[s().activeTab]?.entries).toEqual([site]);
+  });
+});
 
 describe("pure helpers", () => {
   it("builds threads.list params from the filter", () => {
@@ -152,6 +203,118 @@ describe("workspace store against the mock daemon", () => {
     await store.getState().openThread("nope");
     await until(store, (s) => s.thread.status === "error");
     expect(store.getState().transcript.status).toBe("error");
+  });
+
+  it("asks once about setup, imports only the selected sources and ignores background reports", async () => {
+    const { store, server, prefs } = await setup();
+    const s = store.getState;
+    expect(s().welcome).toBe(true);
+    s().setImportSelection([]);
+    await s().runImport([]);
+    expect(server.received.some((r) => r.method === "import.run")).toBe(false);
+    s().setImportSelection(["pi"]);
+    s().showSection("import");
+    s().setWelcome(true);
+    expect(s().importSelection).toEqual(["pi"]);
+    await s().runImport(s().importSelection!);
+    expect(s().importRun.report?.sources.map((row) => row.source)).toEqual(["pi"]);
+    const report = s().importRun.report;
+    server.notifyAll("import.finished", { sources: [] });
+    await Promise.resolve();
+    expect(s().importRun.report).toBe(report);
+    s().setWelcome(false);
+    const reopened = await setup(undefined, prefs);
+    expect(reopened.store.getState().welcome).toBe(false);
+    expect(reopened.server.received.some((r) => r.method === "import.run")).toBe(false);
+  });
+
+  it("keeps text, attachments and working folders separate across tabs and Suki chats", async () => {
+    const { store } = await setup();
+    const s = store.getState;
+    const a = s().threads.items[0]!.id;
+    const b = s().threads.items[1]!.id;
+    s().setNewThreadOpen(true);
+    s().setDraftText("new", "new topic");
+    s().setNewThreadCwd("/tmp/work");
+    await s().openThread(a);
+    s().setDraftText(a, " line one\nline two ");
+    await s().attachFiles(a, [{ name: "file.txt", mime: "text/plain", data: btoa("abc"), size: 3, preview: null }]);
+    const sent = { text: s().draftTexts[a]!, files: s().drafts[a]! };
+    await s().openThread(b);
+    expect(s().draftTexts[b]).toBeUndefined();
+    s().setDraftText(b, "other");
+    s().closeTab(`t:${a}`);
+    await s().openThread(a);
+    expect(s().draftTexts[a]).toBe(sent.text);
+    expect(s().drafts[a]).toBe(sent.files);
+    s().setDraftText(a, "edit during send");
+    await s().attachFiles(a, [{ name: "next.txt", mime: "text/plain", data: btoa("123"), size: 3, preview: null }]);
+    s().clearDraft(a, sent);
+    expect(s().draftTexts[a]).toBe("edit during send");
+    expect(s().drafts[a]?.map((f) => f.name)).toEqual(["next.txt"]);
+    s().setSukiOpen(true);
+    s().setDraftText("suki", "new question");
+    await until(store, (st) => st.sukiChats.status === "ready");
+    expect(s().suki.threadId).toBeNull();
+    s().selectSukiChat("t-suki-1");
+    s().setDraftText("t-suki-1", "follow-up");
+    s().selectSukiChat(null);
+    expect(s().draftTexts).toEqual({ new: "new topic", [a]: "edit during send", [b]: "other", suki: "new question", "t-suki-1": "follow-up" });
+    expect(s().newThreadCwd).toBe("/tmp/work");
+  });
+
+  it("keeps failed starts editable and never switches back over a tab picked mid-start", async () => {
+    const { store } = await setup();
+    const s = store.getState;
+    s().setNewThreadOpen(true);
+    s().setDraftText("new", "try again");
+    expect(await s().startThread("missing", "try again", null)).toBe(false);
+    expect(s().starting).toBeNull();
+    expect(s().newThread.error).toBeTruthy();
+    expect(s().draftTexts.new).toBe("try again");
+    const other = s().threads.items[0]!.id;
+    const start = s().startThread("a-studio", "try again", null);
+    await s().openThread(other);
+    expect(await start).toBe(true);
+    expect(s().activeTab).toBe(`t:${other}`);
+    expect(s().selectedThreadId).toBe(other);
+  });
+
+  it("shows a first turn before the id exists, survives an empty transcript and reconciles exactly once", async () => {
+    const { server, client, store } = await setup(new MockServer({ importStepMs: 60 }));
+    const s = store.getState;
+    const other = s().threads.items[0]!.id;
+    s().setNewThreadOpen(true);
+    let restore = () => {};
+    client.on("thread.event", (ev) => {
+      if (ev.type !== "starting" || ev.threadId.startsWith("pending:")) return;
+      const items = server.fixture.transcripts[ev.threadId]!;
+      server.fixture.transcripts[ev.threadId] = [];
+      restore = () => { server.fixture.transcripts[ev.threadId] = items; };
+    });
+    const start = s().startThread("a-studio", "first", null);
+    const { startId, tail } = s().starting!;
+    expect(tail).toMatchObject([{ kind: "user", text: "first" }]);
+    server.notifyAll("thread.event", { type: "starting", startId, threadId: "pending:one" });
+    server.notifyAll("thread.event", { type: "starting", startId: "unrelated", threadId: "pending:two" });
+    server.notifyAll("thread.event", { type: "partial", threadId: "pending:one", kind: "thinking", text: "Checking files" });
+    await Promise.resolve();
+    expect(s().starting?.partial?.text).toBe("Checking files");
+    expect(await start).toBe(true);
+    const threadId = s().selectedThreadId!;
+    await until(store, (st) => st.transcript.status === "ready");
+    expect(s().transcript.total).toBe(0);
+    expect(s().liveView.tail).toMatchObject([{ kind: "user", text: "first" }]);
+    expect(s().liveView.partial?.text).toBe("Checking files");
+    await s().openThread(other);
+    server.notifyAll("thread.event", { type: "partial", threadId, kind: "tool", text: "Reading" });
+    await s().openThread(threadId);
+    expect(s().liveView.partial?.text).toBe("Reading");
+    restore();
+    await until(store, (st) => st.transcript.total === 2);
+    expect(s().transcript.items.map((i) => i.kind)).toEqual(["user", "assistant"]);
+    expect(s().liveView.tail).toEqual([]);
+    expect(s().liveView.partial).toBeNull();
   });
 
   it("runs an import with live progress, then refreshes and notifies", async () => {
@@ -331,6 +494,69 @@ describe("models, projects and terminal agents (mock daemon)", () => {
     expect(newThreadProject(s())).toBeNull();
   });
 
+  it("uses the saved default for each fresh thread, including after restart and a one-off launch", async () => {
+    const { store, prefs } = await setup();
+    await until(store, (s) => s.agents.status === "ready");
+    const s = () => store.getState();
+    s().updateSettings({ defaultAgentId: "a-worker" });
+    expect(newThreadAgent(s())?.id).toBe("a-worker");
+    s().setNewThreadOpen(true, "a-reviewer");
+    expect(newThreadAgent(s())?.id).toBe("a-reviewer");
+    s().setNewThreadModel("claude-opus-5-5");
+    s().setNewThreadEffort("high");
+    expect(await s().startThread("a-reviewer", "Review the change", null)).toBe(true);
+    expect(s().thread.data?.agentId).toBe("a-reviewer");
+    s().setNewThreadOpen(true);
+    expect(newThreadAgent(s())?.id).toBe("a-worker");
+    expect(s().newThreadModel).toBeNull();
+    expect(s().newThreadEffort).toBeNull();
+
+    s().setNewThreadAgent("a-studio");
+    s().setNewThreadOpen(true);
+    expect(newThreadAgent(s())?.id).toBe("a-worker");
+    const { store: restarted } = await setup(undefined, prefs);
+    await until(restarted, (s) => s.agents.status === "ready");
+    expect(newThreadAgent(restarted.getState())?.id).toBe("a-worker");
+  });
+
+  it("keeps a one-off agent on an unsent draft even if the default changes", async () => {
+    const { store } = await setup();
+    await until(store, (s) => s.agents.status === "ready");
+    const s = () => store.getState();
+    s().setNewThreadOpen(true, "a-reviewer");
+    s().setDraftText("new", "Unsent");
+    s().setNewThreadModel("claude-opus-5-5");
+    s().updateSettings({ defaultAgentId: "a-worker" });
+    s().showSection("agents");
+    s().activateTab("new");
+    s().setNewThreadOpen(true);
+    expect(newThreadAgent(s())?.id).toBe("a-reviewer");
+    expect(s().newThreadModel).toBe("claude-opus-5-5");
+    expect(s().draftTexts.new).toBe("Unsent");
+    s().clearDraft("new");
+    s().setNewThreadOpen(true);
+    expect(newThreadAgent(s())?.id).toBe("a-worker");
+    expect(s().newThreadModel).toBeNull();
+    s().updateSettings({ defaultAgentId: null });
+    expect(newThreadAgent(s())?.id).toBe("a-studio");
+  });
+
+  it("falls back to a chat agent for unavailable defaults and drops incompatible model settings", async () => {
+    const { server, store } = await setup();
+    await until(store, (s) => s.agents.status === "ready");
+    const s = () => store.getState();
+    for (const id of ["missing", "a-suki"]) {
+      s().updateSettings({ defaultAgentId: id });
+      expect(newThreadAgent(s())?.id).toBe("a-studio");
+    }
+    s().updateSettings({ defaultAgentId: "a-worker" });
+    s().setNewThreadModel("codex-model");
+    server.fixture.agents.splice(server.fixture.agents.findIndex((a) => a.id === "a-worker"), 1);
+    await s().loadAgents();
+    expect(newThreadAgent(s())?.id).toBe("a-studio");
+    expect(s().newThreadModel).toBeNull();
+  });
+
   it("starts with the chosen project, agent and model together", async () => {
     const { store, server } = await setup();
     await until(store, (s) => s.agents.status === "ready");
@@ -346,6 +572,7 @@ describe("models, projects and terminal agents (mock daemon)", () => {
       projectId: newThreadProject(s())!.id,
     })).toBe(true);
     expect(server.received.find((r) => r.method === "threads.start")?.params).toEqual({
+      startId: expect.any(String),
       agentId: studio.id,
       text: "Reply OK",
       cwd: project.rootPath,
@@ -554,16 +781,22 @@ describe("models, projects and terminal agents (mock daemon)", () => {
     expect(preview!.error).toMatch(/5 fields/);
   });
 
-  it("switches an open chat's model from its next message", async () => {
+  it("switches an open chat's model and effort from its next message", async () => {
     const { store, server } = await setup();
     const s = () => store.getState();
     await until(store, (st) => st.threads.status === "ready");
     const t = server.fixture.threads.find((x) => x.harness === "codex" && !x.parentId)!;
     await s().openThread(t.id);
     s().setThreadModel(t.id, "gpt-6-luna");
+    s().setThreadEffort(t.id, "max");
     expect(await s().send("hi")).toBe(true);
     expect(server.fixture.threads.find((x) => x.id === t.id)!.model).toBe("gpt-6-luna");
     expect(s().threadModels[t.id]).toBe("gpt-6-luna");
+    expect(server.fixture.threads.find((x) => x.id === t.id)!.effort).toBe("max");
+    s().setThreadModel(t.id, "gpt-6.2-sol");
+    expect(s().threadEfforts[t.id]).toBeUndefined();
+    expect(await s().send("again")).toBe(true);
+    expect(server.fixture.threads.find((x) => x.id === t.id)!.effort).toBe("default");
   });
 
   it("runs terminal-only slash commands in a card in the chat", async () => {
@@ -696,6 +929,244 @@ describe("models, projects and terminal agents (mock daemon)", () => {
     expect(c.data!.window).toBeGreaterThanOrEqual(c.data!.used);
     await s().loadContext(null);
     expect(s().context).toEqual({ threadId: null, data: null });
+  });
+
+  it("renames without moving the chat or disturbing its open tab, draft, group or pin", async () => {
+    const { store, server, prefs } = await setup();
+    const other = (await setup(server)).store;
+    const state = store.getState;
+    const thread = state().threads.items[0]!;
+    const id = thread.id;
+    const name = "build_v2_final · 50% <review>";
+    const automatic = threadTitle(thread, state().titleEdits);
+    await state().openThread(id);
+    await until(store, (s) => s.thread.data?.id === id);
+    await other.getState().openThread(id);
+    state().setSpotlight(id, true, "#316eed");
+    state().setDraftText(id, "still typing");
+    await state().createGroup("Keep", { threadIds: [id] });
+    await until(store, (s) => !!s.groups.data?.[0]?.threads.length);
+    const transcript = state().transcript;
+    expect(await state().renameThread(thread, "  " + name + " ")).toBeNull();
+    await until(other, (s) => s.tabTitles[id] === name);
+    expect(state().tabTitles[id]).toBe(name);
+    expect(state().thread.data).toMatchObject({ title: name, automaticTitle: thread.title, updatedAt: thread.updatedAt });
+    expect(threadTitle(state().groups.data![0]!.threads[0]!, state().titleEdits)).toBe(name);
+    expect(state().draftTexts[id]).toBe("still typing");
+    expect(state().transcript).toBe(transcript);
+    expect(state().activeTab).toBe("t:" + id);
+    expect(state().spotlight).toEqual([{ threadId: id, color: "#316eed" }]);
+    expect(pageContext(state())).toContain(name);
+    expect(prefs.has("threads.pendingTitles")).toBe(false);
+
+    const fresh = (await setup(server, prefs)).store;
+    fresh.getState().setQuery("build_v2_final");
+    await until(fresh, (s) => s.threads.status === "ready" && s.threads.items.length === 1);
+    const match = fresh.getState().threads.items[0]!;
+    expect(threadTitle(match, fresh.getState().titleEdits)).toBe(name);
+    expect(await fresh.getState().renameThread(match, null)).toBeNull();
+    await until(fresh, (s) => s.threads.status === "ready" && !s.threads.items.length);
+    await until(store, (s) => s.tabTitles[id] === automatic);
+    expect(threadTitle(match, fresh.getState().titleEdits)).toBe(automatic);
+    expect(state().thread.data?.automaticTitle).toBeUndefined();
+    expect(state().draftTexts[id]).toBe("still typing");
+  });
+
+  it("rejects invalid names and reports save errors without changing the title", async () => {
+    const { store, client, prefs } = await setup();
+    const state = store.getState;
+    const thread = state().threads.items[0]!;
+    for (const name of ["", "  ", "one\ntwo", "✈".repeat(201)]) {
+      expect(await state().renameThread(thread, name)).toContain("1–200");
+    }
+    const spy = vi.spyOn(client, "request").mockRejectedValueOnce(new EmpRpcError(RPC_ERROR_CODES.INTERNAL, "Save failed"));
+    expect(await state().renameThread(thread, "Work")).toBe("Save failed");
+    spy.mockRestore();
+    expect(state().titleEdits.has(thread.id)).toBe(false);
+    expect(prefs.has("threads.pendingTitles")).toBe(false);
+    expect(await state().renameThread(thread, "🥐".repeat(200))).toBeNull();
+    expect(state().titleEdits.get(thread.id)).toBe("🥐".repeat(200));
+  });
+
+  it("keeps names searchable with the previous login item and hands them to the new daemon", async () => {
+    const { store, client, server, prefs } = await setup();
+    const state = store.getState;
+    const thread = state().threads.items[0]!;
+    const threadId = thread.id;
+    const title = "EMP custom 🪐";
+    const old = new EmpRpcError(RPC_ERROR_CODES.METHOD_NOT_FOUND, "unknown method threads.rename");
+    const spy = vi.spyOn(client, "request").mockRejectedValueOnce(old);
+    expect(await state().renameThread(thread, title)).toBeNull();
+    expect(prefs.get("threads.pendingTitles")).toEqual([{ threadId, title }]);
+    expect((await client.request("threads.get", { threadId })).title).toBe(thread.title);
+    expect(threadTitle(thread, state().titleEdits)).toBe(title);
+    expect((await state().listThreads({ query: "emp custom", coordinator: false })).items.map((t) => t.id)).toEqual([threadId]);
+    expect((await state().listThreads({ query: thread.title })).items.map((t) => t.id)).not.toContain(threadId);
+    spy.mockRejectedValueOnce(old);
+    expect(await state().renameThread(thread, null)).toBeNull();
+    expect(prefs.get("threads.pendingTitles")).toEqual([]);
+    spy.mockRejectedValueOnce(old);
+    expect(await state().renameThread(thread, title)).toBeNull();
+    spy.mockRestore();
+    const updated = (await setup(server, prefs)).store;
+    await until(updated, () => !(prefs.get("threads.pendingTitles") as unknown[]).length);
+    expect((await client.request("threads.get", { threadId }))).toMatchObject({ title, automaticTitle: thread.title });
+    expect(threadTitle(thread, updated.getState().titleEdits)).toBe(title);
+  });
+
+  it("merges pending names into search in date order, respecting filters and page boundaries", async () => {
+    const fixture = createDemoFixture();
+    const base = fixture.threads.find((t) => !t.parentId && !t.automated && t.agentId !== "a-suki")!;
+    fixture.threads = Array.from({ length: 220 }, (_, i) => ({
+      ...base, id: "chat-" + i, title: i === 219 ? "Older" : "Needle " + i,
+      updatedAt: base.updatedAt - i, cwd: null,
+    }));
+    fixture.threads.push({ ...base, id: "hidden", agentId: "a-suki", title: "Private", cwd: null });
+    const { store, client } = await setup(new MockServer({ fixture }));
+    const state = store.getState;
+    const old = new EmpRpcError(RPC_ERROR_CODES.METHOD_NOT_FOUND, "unknown method threads.rename");
+    const spy = vi.spyOn(client, "request");
+    for (const [index, name] of [[0, "Different"], [219, "New needle"], [220, "Hidden needle"]] as const) {
+      spy.mockRejectedValueOnce(old);
+      expect(await state().renameThread(fixture.threads[index]!, name)).toBeNull();
+    }
+    spy.mockRestore();
+    const params = { query: "needle", coordinator: false, limit: 100 };
+    const first = await state().listThreads(params);
+    expect(first.total).toBe(219);
+    expect(first.items[0]?.id).toBe("chat-1");
+    expect(first.items[99]?.id).toBe("chat-100");
+    const last = await state().listThreads({ ...params, offset: 200 });
+    expect(last.items).toHaveLength(19);
+    expect(last.items.at(-1)?.id).toBe("chat-219");
+    const filtered = await state().listThreads({ ...params, projectId: "another-project" });
+    expect(filtered.total).toBe(0);
+  });
+
+  it("keeps a newer name on another device when a pending rename reconnects", async () => {
+    const { store, server, client } = await setup();
+    const threadId = store.getState().threads.items[0]!.id;
+    await client.request("threads.rename", { threadId, title: "Newer name" });
+    const prefs = new Map<string, unknown>([["threads.pendingTitles", [{ threadId, title: "Old name" }]]]);
+    const second = (await setup(server, prefs)).store;
+    await until(second, (s) => s.titleEdits.get(threadId) === "Newer name");
+    expect((await client.request("threads.get", { threadId })).title).toBe("Newer name");
+    expect(prefs.get("threads.pendingTitles")).toEqual([]);
+  });
+
+  it("reopens saved conversations across clients, independently of groups, filters, drafts and Spotlight", async () => {
+    const { store, server, prefs } = await setup();
+    const other = (await setup(server)).store;
+    const s = store.getState;
+    const [a, b] = s().threads.items;
+    const original = s().threads.items.map((t) => t.id);
+    await s().openThread(a!.id);
+    const transcript = s().transcript;
+    s().setDraftText(a!.id, "next question");
+    s().setSpotlight(a!.id, true, "#316eed");
+    for (const t of [a!, b!, a!]) expect(await s().setThreadSaved(t, true)).toBeNull();
+    expect(s().threads.items.map((t) => t.id)).toEqual(original);
+    expect(s().transcript).toBe(transcript);
+    expect(s().savedThreads.data?.map((t) => t.id)).toEqual([b!.id, a!.id]);
+    expect(prefs.has("threads.pendingSaves")).toBe(false);
+    await until(other, (st) => st.savedThreads.data?.length === 2);
+    await other.getState().renameThread(a!, "Master résumé");
+    await until(store, (st) => st.savedThreads.data?.[1]?.title === "Master résumé");
+    await s().createGroup("Job search", { threadIds: [a!.id] });
+    s().setQuery("no-such-thread");
+    await until(store, (st) => st.threads.status === "ready" && !st.threads.items.length);
+    s().setSidebarTab("saved");
+    const fresh = (await setup(server)).store;
+    await until(fresh, (st) => st.savedThreads.status === "ready");
+    expect(fresh.getState().savedThreads.data?.[1]).toMatchObject({ id: a!.id, title: "Master résumé" });
+    s().setDrawerOpen(true);
+    await s().openThread(a!.id);
+    expect(s().drawerOpen).toBe(false);
+    expect(s().sidebarTab).toBe("saved");
+    expect(s().activeTab).toBe("t:" + a!.id);
+    expect(s().tabTitles[a!.id]).toBe("Master résumé");
+    expect(s().transcript.items).toEqual(transcript.items);
+    expect(await fresh.getState().setThreadSaved(a!, false)).toBeNull();
+    await until(store, (st) => st.savedThreads.data?.length === 1);
+    expect(s().spotlight).toEqual([{ threadId: a!.id, color: "#316eed" }]);
+    expect(s().draftTexts[a!.id]).toBe("next question");
+    expect(s().groups.data?.[0]?.threads[0]?.id).toBe(a!.id);
+    expect(s().thread.data?.id).toBe(a!.id);
+  });
+
+  it("uses local saves only on older daemons and carries them over once in save order", async () => {
+    const { store, client, server, prefs } = await setup();
+    const s = store.getState;
+    await until(store, (st) => st.savedThreads.status === "ready");
+    const [a, b, c] = s().threads.items;
+    const old = new EmpRpcError(RPC_ERROR_CODES.METHOD_NOT_FOUND, "old service");
+    const spy = vi.spyOn(client, "request");
+    for (const t of [a!, b!, c!, a!]) {
+      spy.mockRejectedValueOnce(old);
+      expect(await s().setThreadSaved(t, true)).toBeNull();
+    }
+    spy.mockRejectedValueOnce(old);
+    expect(await s().setThreadSaved(b!, false)).toBeNull();
+    const ids = [c!.id, a!.id];
+    expect(prefs.get("threads.pendingSaves")).toEqual(ids);
+    prefs.set("threads.pendingSaves", [null, ...ids, " ", "missing", c!.id, false]);
+    spy.mockRejectedValueOnce(old);
+    await s().loadSavedThreads();
+    expect(s().savedThreads.data?.map((t) => t.id)).toEqual(ids);
+    spy.mockRestore();
+    const updated = (await setup(server, prefs)).store;
+    await until(updated, () => !(prefs.get("threads.pendingSaves") as string[]).length);
+    expect((await client.request("threads.saved")).map((t) => t.id)).toEqual(ids);
+    expect(updated.getState().savedThreads.data?.map((t) => t.id)).toEqual(ids);
+  });
+
+  it("reports save and reload failures and keeps the last successful list", async () => {
+    const { store, client, prefs } = await setup();
+    const s = store.getState;
+    const thread = s().threads.items[0]!;
+    await s().setThreadSaved(thread, true);
+    const error = new EmpRpcError(RPC_ERROR_CODES.INTERNAL, "Store unavailable");
+    const spy = vi.spyOn(client, "request").mockRejectedValueOnce(error).mockRejectedValueOnce(error);
+    expect(await s().setThreadSaved(thread, false)).toBe("Store unavailable");
+    await s().loadSavedThreads();
+    expect(s().savedThreads).toMatchObject({ status: "error", data: [{ id: thread.id }], error: "Store unavailable" });
+    expect(prefs.has("threads.pendingSaves")).toBe(false);
+    spy.mockRestore();
+    await s().loadSavedThreads();
+    expect(s().savedThreads).toMatchObject({ status: "ready", data: [{ id: thread.id }], error: null });
+  });
+
+  it("keeps Spotlight colours and order across filtering, group changes and a fresh workspace", async () => {
+    const { store, server, prefs } = await setup();
+    const state = store.getState;
+    const [a, b] = state().threads.items.map((t) => t.id) as [string, string];
+    state().setSpotlight(a, true);
+    state().setSpotlight(b, true);
+    state().setSpotlight(a, true, "#316eed");
+    state().setSpotlight(a, true); // A second drop must preserve the colour and order.
+    const pins = [{ threadId: b, color: null }, { threadId: a, color: "#316eed" }];
+    expect(prefs.get("threads.spotlight")).toEqual(pins);
+    await state().createGroup("Saved work", { pinned: true, threadIds: [a] });
+    state().setQuery("no-such-thread");
+    await until(store, (s) => s.threads.status === "ready" && !s.threads.items.length);
+    expect(state().spotlight).toEqual(pins);
+    state().resetLayout();
+    const restored = (await setup(server, prefs)).store.getState;
+    expect(restored().spotlight).toEqual(pins);
+    restored().setSpotlight(a, true, null);
+    expect(restored().spotlight[1]?.color).toBeNull();
+    restored().setSpotlight(a, false);
+    expect(prefs.get("threads.spotlight")).toEqual([pins[0]]);
+    expect(restored().groups.data?.[0]).toMatchObject({ pinned: true, threads: [{ id: a }] });
+  });
+
+  it("ignores invalid Spotlight entries and unsafe colours from older preferences", async () => {
+    const prefs = new Map([["threads.spotlight", [
+      null, {}, { threadId: 42 }, { threadId: " " },
+      { threadId: "t-002", color: "url(x)" }, { threadId: "t-002", color: "#112233" },
+    ]]]);
+    const { store } = await setup(undefined, prefs);
+    expect(store.getState().spotlight).toEqual([{ threadId: "t-002", color: null }]);
   });
 
   it("groups threads: create, move, pin, hide from the main list, search, delete, collapse", async () => {

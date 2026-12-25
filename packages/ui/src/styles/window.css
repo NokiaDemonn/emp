@@ -1,0 +1,337 @@
+/* Spotlight and the window controls share the same broad reflection.
+   Unframed workspaces use it on their pins too. */
+.emp-root {
+  --emp-window-reflection: linear-gradient(118deg,
+    color-mix(in srgb, var(--emp-color-on-accent) 16%, transparent), transparent 38% 62%,
+    color-mix(in srgb, var(--emp-color-on-accent) 6%, transparent));
+}
+
+/* The red edge runs behind the rounded workspace. Moving the surface reveals
+   the menu beneath it while the frosted rail and window controls stay put. */
+.emp-root[data-framed] {
+  --emp-rail-width: calc(var(--emp-spacing-7) - var(--emp-spacing-1) * 1.5);
+  --emp-rail-ink: var(--emp-color-strong);
+  --emp-rail-menu: calc(var(--emp-layout-sidebar) - var(--emp-spacing-5));
+  display: block;
+  padding: var(--emp-radius-small) var(--emp-radius-small) var(--emp-radius-small) var(--emp-rail-width);
+  background:
+    var(--emp-window-reflection),
+    linear-gradient(180deg, color-mix(in srgb, var(--emp-color-panel) 92%, var(--emp-color-strong)),
+      color-mix(in srgb, var(--emp-color-background) 94%, var(--emp-rail-ink)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--emp-color-on-accent) 24%, transparent);
+}
+
+.emp-root[data-framed][data-tone="dark"] {
+  --emp-rail-ink: var(--emp-color-background);
+  box-shadow: inset 0 0 0 1px var(--emp-color-line-strong);
+}
+
+.emp-root .emp-window-surface {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: inherit;
+  grid-template-rows: inherit;
+  height: 100%;
+  overflow: hidden;
+  border-radius: var(--emp-spacing-4);
+  background: var(--emp-color-background);
+  box-shadow: 0 0 0 1px var(--emp-color-line);
+}
+
+.emp-root .emp-window-rail:has(.emp-workspace-menu[data-open]) + .emp-window-surface {
+  margin-left: var(--emp-rail-menu);
+}
+
+/* Leave the composer room at the minimum window size, even with a wide sidebar. */
+.emp-root[data-framed]:not([data-compact]) .emp-window-surface {
+  --emp-thread-column: min(calc(var(--emp-layout-sidebar) * var(--emp-sidebar-scale, 1)), 100% - var(--emp-layout-list));
+  grid-template-columns: var(--emp-thread-column) minmax(0, 1fr);
+}
+
+.emp-root[data-framed][data-sidebar="right"]:not([data-compact]) .emp-window-surface {
+  grid-template-columns: minmax(0, 1fr) var(--emp-thread-column);
+}
+
+.emp-root[data-framed] :is(.emp-tabbar, .emp-sb-head, .emp-window-rail) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.emp-root .emp-window-rail {
+  --emp-edge-width: var(--emp-spacing-1);
+  --emp-edge-glow: color-mix(in srgb, var(--emp-color-accent) 30%, transparent);
+  --emp-edge-shade: color-mix(in srgb, var(--emp-color-accent) 62%, var(--emp-rail-ink));
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: var(--emp-rail-width);
+}
+
+.emp-root .emp-window-controls {
+  display: grid;
+  justify-items: center;
+  gap: var(--emp-radius-small);
+  padding-block: calc(var(--emp-spacing-2) - 1px) var(--emp-radius-large);
+  margin-inline: var(--emp-radius-small);
+  border-bottom: 1px solid var(--emp-color-line);
+}
+
+.emp-root .emp-window-tools {
+  position: relative;
+  padding-block: calc(var(--emp-spacing-4) + var(--emp-spacing-1)) var(--emp-spacing-3);
+}
+
+.emp-root .emp-window-tools .emp-tabbar__app {
+  flex-direction: column;
+  gap: var(--emp-spacing-2);
+}
+
+.emp-root .emp-window-rail .emp-icon-button {
+  width: var(--emp-spacing-5);
+  height: var(--emp-spacing-5);
+  border-radius: var(--emp-radius-large);
+  color: var(--emp-color-secondary);
+}
+
+.emp-root .emp-window-rail .emp-icon-button:hover {
+  color: var(--emp-color-strong);
+  background: var(--emp-color-line);
+}
+
+.emp-root .emp-window-rail .emp-icon-button[aria-pressed="true"] {
+  color: var(--emp-color-accent);
+  background: var(--emp-color-selected);
+}
+
+/* The stroke ends in two quarter ellipses tangent to the workspace corners. */
+.emp-root .emp-window-edge {
+  position: absolute;
+  z-index: 1;
+  inset: var(--emp-radius-small) 0 var(--emp-radius-small) auto;
+  width: var(--emp-spacing-2);
+}
+
+.emp-root .emp-window-edge::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: calc(100% - var(--emp-edge-width));
+  width: calc(var(--emp-edge-width) + var(--emp-rail-menu) + var(--emp-spacing-4));
+  background: var(--emp-color-accent);
+  border-top-left-radius: calc(var(--emp-spacing-4) + var(--emp-edge-width)) var(--emp-spacing-4);
+  border-bottom-left-radius: calc(var(--emp-spacing-4) + var(--emp-edge-width)) var(--emp-spacing-4);
+  clip-path: inset(0 0 0 calc(-1 * var(--emp-spacing-3)));
+  filter: drop-shadow(calc(-1 * var(--emp-radius-small)) 0 var(--emp-radius-medium) var(--emp-edge-glow));
+  pointer-events: none;
+}
+
+.emp-root .emp-window-edge::after {
+  content: "";
+  position: absolute;
+  inset-block: var(--emp-spacing-4);
+  right: calc(var(--emp-edge-width) - var(--emp-radius-medium));
+  width: var(--emp-radius-medium);
+  background: linear-gradient(90deg, var(--emp-edge-shade), transparent);
+  mask-image: linear-gradient(transparent, currentColor var(--emp-spacing-2), currentColor calc(100% - var(--emp-spacing-2)), transparent);
+  pointer-events: none;
+}
+
+.emp-root .emp-window-slit {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: var(--emp-spacing-1);
+  width: calc(100% - var(--emp-radius-medium) - var(--emp-edge-width));
+  height: calc(var(--emp-spacing-2) + 1px);
+  color: var(--emp-color-accent);
+  mask-image: linear-gradient(90deg, var(--emp-color-faint), currentColor);
+  filter: drop-shadow(0 0 var(--emp-radius-small) var(--emp-edge-glow));
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .emp-root .emp-window-rail:has(.emp-window-edge:hover, .emp-slit-target:hover) {
+    --emp-edge-width: var(--emp-spacing-2);
+  }
+}
+
+.emp-root .emp-window-rail:has(.emp-window-edge:focus-visible) {
+  --emp-edge-width: var(--emp-spacing-2);
+}
+
+.emp-root .emp-slit-target {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--emp-spacing-3);
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .emp-root .emp-window-surface {
+    transition: margin-left var(--emp-motion-base) var(--emp-motion-ease);
+  }
+
+  .emp-root .emp-window-edge::before,
+  .emp-root .emp-window-edge::after,
+  .emp-root .emp-window-slit {
+    transition-property: left, right, width, border-radius;
+    transition-duration: var(--emp-motion-fast);
+    transition-timing-function: var(--emp-motion-ease);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .emp-root[data-framed] {
+    background: var(--emp-color-panel);
+  }
+}
+
+.emp-root .emp-workspace-menu:not([data-keyboard]) .emp-tools-panel :focus-visible { outline: none; }
+
+.emp-root .emp-tools-panel {
+  width: 100%;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: var(--emp-spacing-2);
+}
+
+.emp-root .emp-tools-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--emp-spacing-1) var(--emp-spacing-1) var(--emp-spacing-2) 0;
+  border-bottom: 1px solid var(--emp-color-line);
+}
+
+.emp-root .emp-tools-panel .emp-nav { padding-inline: 0; }
+.emp-root .emp-tools-panel .emp-nav__item {
+  height: calc(var(--emp-spacing-6) + var(--emp-spacing-1));
+  border-radius: var(--emp-radius-large);
+}
+
+.emp-root .emp-tools-panel .emp-nav__item[aria-current] .emp-nav__icon {
+  color: var(--emp-color-accent);
+}
+
+/* The full-height menu is part of the frame, on the same accent as the notch. */
+.emp-root .emp-window-rail .emp-tools-slot {
+  position: absolute;
+  inset: var(--emp-radius-small) auto var(--emp-radius-small) 100%;
+  z-index: 2;
+  width: var(--emp-rail-menu);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.emp-root .emp-window-rail .emp-tools-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(-1 * var(--emp-spacing-4)) 0 calc(-1 * var(--emp-spacing-1));
+  border-radius: var(--emp-spacing-4) 0 0 var(--emp-spacing-4);
+  filter: brightness(var(--emp-menu-brightness, 1));
+  background:
+    linear-gradient(90deg, var(--emp-color-accent), transparent var(--emp-spacing-3)),
+    linear-gradient(155deg, color-mix(in srgb, var(--emp-color-accent) 71%, var(--emp-rail-ink)),
+      color-mix(in srgb, var(--emp-color-accent) 50%, var(--emp-rail-ink)) 54%, var(--emp-edge-shade));
+  pointer-events: none;
+}
+
+.emp-root .emp-window-rail .emp-tools-panel {
+  position: relative;
+  height: 100%;
+  padding: var(--emp-spacing-3);
+  --emp-color-strong: var(--emp-color-on-accent);
+  --emp-color-secondary: color-mix(in srgb, var(--emp-color-on-accent) 94%, transparent);
+  --emp-color-muted: color-mix(in srgb, var(--emp-color-on-accent) 82%, transparent);
+  --emp-color-faint: var(--emp-color-muted);
+  --emp-color-line: color-mix(in srgb, var(--emp-color-on-accent) 18%, transparent);
+  --emp-color-hover: color-mix(in srgb, var(--emp-color-on-accent) 10%, transparent);
+  --emp-color-selected: var(--emp-color-line);
+}
+
+.emp-root .emp-window-rail .emp-tools-panel :is(.emp-label, .emp-nav__item[aria-current] .emp-nav__icon) {
+  color: var(--emp-color-on-accent);
+}
+
+.emp-root .emp-window-rail .emp-tools-panel .emp-kbd {
+  background: var(--emp-color-hover);
+  border-color: var(--emp-color-line);
+  box-shadow: none;
+}
+
+.emp-root .emp-window-rail .emp-tools-panel :focus-visible {
+  outline-color: var(--emp-color-on-accent);
+}
+
+.emp-root .emp-window-rail .emp-workspace-menu[data-open] .emp-tools-slot {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+/* Without a Mac frame there is no red edge. Keep the sidebar button and sheet. */
+.emp-root .emp-sb-head > .emp-workspace-menu {
+  margin-left: auto;
+}
+
+.emp-root .emp-sb-head .emp-tools-slot {
+  position: absolute;
+  inset: var(--emp-layout-tabbar) auto var(--emp-spacing-2) 0;
+  z-index: 25;
+  width: var(--emp-layout-sidebar);
+  pointer-events: none;
+  clip-path: inset(0 calc(-1 * var(--emp-spacing-6)) 0 0);
+}
+
+.emp-root .emp-sb-head .emp-tools-panel {
+  border: 1px solid var(--emp-color-line);
+  border-left: 0;
+  border-radius: 0 var(--emp-spacing-4) var(--emp-spacing-4) 0;
+  background: var(--emp-color-raised);
+  box-shadow: var(--emp-shadow-popover);
+  opacity: 0;
+  transform: translateX(-100%);
+}
+
+.emp-root .emp-sb-head .emp-workspace-menu[data-open] .emp-tools-panel {
+  pointer-events: auto;
+  opacity: 1;
+  transform: none;
+}
+
+.emp-root[data-sidebar="right"]:not([data-framed]) .emp-tools-slot {
+  left: auto;
+  right: 0;
+  clip-path: inset(0 0 0 calc(-1 * var(--emp-spacing-6)));
+}
+
+.emp-root[data-sidebar="right"]:not([data-framed]) .emp-tools-panel {
+  border-radius: var(--emp-spacing-4) 0 0 var(--emp-spacing-4);
+  border-left: 1px solid var(--emp-color-line);
+  border-right: 0;
+}
+
+.emp-root[data-sidebar="right"]:not([data-framed]) .emp-workspace-menu:not([data-open]) .emp-tools-panel {
+  transform: translateX(100%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .emp-root .emp-window-rail .emp-tools-slot {
+    transition: opacity var(--emp-motion-fast) ease;
+  }
+
+  .emp-root .emp-sb-head .emp-workspace-menu:not([data-keyboard]) .emp-tools-panel {
+    transition: transform var(--emp-motion-base) var(--emp-motion-ease), opacity var(--emp-motion-fast) ease;
+  }
+}
+
+@media (prefers-reduced-transparency: no-preference) {
+  .emp-root .emp-sb-head .emp-tools-panel {
+    background: color-mix(in srgb, var(--emp-color-raised) 92%, transparent);
+    -webkit-backdrop-filter: blur(var(--emp-spacing-4));
+    backdrop-filter: blur(var(--emp-spacing-4));
+  }
+}

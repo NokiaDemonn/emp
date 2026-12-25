@@ -6,6 +6,10 @@ import type { Harness } from "./Harness";
  */
 export type ModelsListParams = { harness: Harness, 
 /**
+ * Recheck the installed provider after signing in.
+ */
+refresh?: boolean, 
+/**
  * Hermes profile whose provider catalogue to read (`default` = `~/.hermes`).
  */
 profile?: string, };

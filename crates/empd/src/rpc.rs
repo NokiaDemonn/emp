@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use emp_protocol::{
     AgentIdParams, AgentSaveParams, AttachmentUploadParams, CommandsListParams, CommandsRunParams, DaemonSettings, DeviceIdParams, GroupAddParams, GroupCreateParams, GroupIdParams, GroupUpdateParams, HelloParams, ModelsListParams, ProjectCreateParams, ProjectFilesParams, HelloResult, ImportRunParams, PROTOCOL_VERSION, Page, RpcError, TerminalIdParams,
-    TerminalOpenParams, TerminalResizeParams, TerminalWriteParams, ThreadIdParams, ThreadSendParams,
+    TerminalOpenParams, TerminalResizeParams, TerminalWriteParams, ThreadIdParams, ThreadRenameParams, ThreadSaveParams, ThreadSendParams,
     ThreadStartParams, ThreadTakeoverParams, ThreadsListParams, TranscriptParams, codes, methods,
 };
 use serde::Serialize;
@@ -66,10 +66,51 @@ pub fn hello(state: &State, raw: Value) -> Result<(Value, Option<String>), RpcEr
 pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
     match method {
         methods::HELLO => Err(error(codes::INVALID_REQUEST, "already authenticated")),
+        methods::PROMPTS_REVIEW => ok(crate::coach::review(required(raw)?).await.map_err(internal)?),
         methods::DOCTOR => ok(doctor::report(state).await.map_err(internal)?),
         methods::IMPORT_RUN => {
             let p: ImportRunParams = params(raw)?;
             ok(importing::run(state, &p.sources).await.map_err(internal)?)
+        }
+        methods::CODE_LOOKUP => ok(crate::code::search(state, required(raw)?).await
+            .map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?),
+        methods::JOBS_LIST => ok(state.with_store(|s| s.agent_jobs()).await.map_err(internal)?),
+        methods::JOBS_PLAN => {
+            let p: emp_protocol::PlanParams = required(raw)?;
+            ok(crate::comparison::plan(state,p.project_id).await.map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?)
+        }
+        methods::JOBS_COMPARE => ok(crate::jobs::compare(state,required(raw)?).await.map_err(|e| error(codes::INVALID_PARAMS,e.to_string()))?),
+        methods::JOBS_PREVIEW => ok(crate::jobs::preview(state,required(raw)?).await.map_err(|e| error(codes::INVALID_PARAMS,e.to_string()))?),
+        methods::JOBS_REVIEWED => {
+            let p: emp_protocol::AttemptParams = required(raw)?;
+            let job=state.with_store(move |s| s.review_job(&p.job_id,&p.attempt_id)).await
+                .map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?;
+            crate::jobs::changed(state);
+            ok(job)
+        }
+        methods::JOBS_CHOOSE => ok(crate::jobs::choose(state,required(raw)?).await.map_err(|e| error(codes::INVALID_PARAMS,e.to_string()))?),
+        methods::JOBS_RETRY => ok(crate::jobs::retry(state,required(raw)?).await.map_err(|e| error(codes::INVALID_PARAMS,e.to_string()))?),
+        methods::WORK_RECENT => {
+            let p: emp_protocol::ThreadIdParams = required(raw)?;
+            ok(crate::work::recent(state, p.thread_id).await.map_err(internal)?)
+        }
+        methods::MEMORY_LIST => ok(state.with_store(|s| s.memories(None)).await.map_err(internal)?),
+        methods::MEMORY_PREVIEW => {
+            let target: emp_protocol::MemoryTarget = required(raw)?;
+            ok(state.with_store(move |s| {
+                let scope = crate::memory::resolve_target(s, target)?;
+                s.memories(Some(scope))
+            }).await.map_err(internal)?)
+        }
+        methods::MEMORY_HISTORY => {
+            let p: emp_protocol::MemoryVersion = required(raw)?;
+            ok(state.with_store(move |s| s.memory_history(&p.version)).await.map_err(internal)?)
+        }
+        methods::MEMORY_EDIT => {
+            let edit: emp_protocol::MemoryEdit = required(raw)?;
+            state.with_store(move |s| s.memory_edit(edit)).await.map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?;
+            crate::memory::changed(state, None);
+            ok(())
         }
         methods::PROJECTS_LIST => ok(state.with_store(|s| s.list_projects()).await.map_err(internal)?),
         methods::AGENTS_LIST => ok(state.with_store(|s| s.list_agents()).await.map_err(internal)?),
@@ -77,9 +118,53 @@ pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
             let p: ThreadsListParams = params(raw)?;
             ok(state.with_store(move |s| s.list_threads(&p)).await.map_err(internal)?)
         }
+        methods::THREADS_RELATED => {
+            let p: emp_protocol::ThreadIdParams = required(raw)?;
+            ok(state.with_store(move |s| s.related_threads(&p.thread_id)).await.map_err(internal)?)
+        }
         methods::THREADS_GET => {
             let p: ThreadIdParams = required(raw)?;
             ok(get_thread(state, p.thread_id).await?)
+        }
+        methods::THREADS_RENAME => {
+            // Serde would otherwise treat a missing field as a request to reset.
+            if raw.get("title").is_none() {
+                return Err(error(codes::INVALID_PARAMS, "title is required"));
+            }
+            let p: ThreadRenameParams = required(raw)?;
+            if let Some(name) = &p.title {
+                emp_core::store::thread_name(name).map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?;
+            }
+            let notify = state.notify.clone();
+            let thread = state
+                .with_store(move |s| {
+                    let thread = s.rename_thread(&p.thread_id, p.title.as_deref())?;
+                    // Publish in write order, including changes made from other windows.
+                    if let Some(t) = &thread {
+                        let _ = notify.send(emp_protocol::RpcNotification::new(emp_protocol::notifications::THREAD_RENAMED, t));
+                    }
+                    Ok(thread)
+                })
+                .await
+                .map_err(internal)?;
+            ok(thread.ok_or_else(|| error(codes::NOT_FOUND, "Thread not found."))?)
+        }
+        methods::THREADS_SAVED => ok(state.with_store(|s| s.saved_threads()).await.map_err(internal)?),
+        methods::THREADS_SET_SAVED => {
+            let p: ThreadSaveParams = required(raw)?;
+            let notify = state.notify.clone();
+            let saved = state
+                .with_store(move |s| {
+                    if !s.set_thread_saved(&p.thread_id, p.saved)? {
+                        return Ok(None);
+                    }
+                    let threads = s.saved_threads()?;
+                    let _ = notify.send(emp_protocol::RpcNotification::new(emp_protocol::notifications::THREADS_SAVED_CHANGED, &threads));
+                    Ok(Some(threads))
+                })
+                .await
+                .map_err(internal)?;
+            ok(saved.ok_or_else(|| error(codes::NOT_FOUND, "Thread not found."))?)
         }
         methods::THREADS_TRANSCRIPT => {
             let p: TranscriptParams = required(raw)?;
@@ -246,7 +331,7 @@ pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
         }
         methods::MODELS_LIST => {
             let p: ModelsListParams = required(raw)?;
-            ok(models::list(p.harness, p.profile).await.map_err(internal)?)
+            ok(models::list(p.harness, p.profile, p.refresh.unwrap_or(false)).await.map_err(internal)?)
         }
         methods::PROJECTS_CREATE => {
             let p: ProjectCreateParams = required(raw)?;
@@ -416,6 +501,32 @@ fn source_files(thread: &emp_protocol::Thread) -> Vec<(u64, u128)> {
 const DEFAULT_TRANSCRIPT_PAGE: u32 = 200;
 const MAX_TRANSCRIPT_PAGE: u32 = 1000;
 
+fn instruction_offset(items: &[emp_protocol::TranscriptItem], anchor: &emp_protocol::TranscriptAnchor) -> Option<u32> {
+    if anchor.text.is_empty() || anchor.text.len() > 1280 {
+        return None;
+    }
+    items.iter().enumerate().filter_map(|(index, item)| {
+        let emp_protocol::TranscriptItem::User { text, ts } = item else { return None; };
+        let content = text.split_once("\n\n[Attached: ").map_or(text.as_str(), |(message, _)| message);
+        (content.trim() == anchor.text).then(|| (index as u32, ts.map_or(u64::MAX, |t| t.abs_diff(anchor.at))))
+    }).min_by_key(|(_, distance)| *distance).map(|(index, _)| index)
+}
+
+#[cfg(test)]
+#[test]
+fn instruction_link_matches_owner_text_and_the_nearest_turn_only() {
+    use emp_protocol::{TranscriptAnchor, TranscriptItem};
+    let owner = |text: &str, ts| TranscriptItem::User { text: text.into(), ts: Some(ts) };
+    let anchor = TranscriptAnchor { text: "Always run tests.".into(), at: 110 };
+    let items = [
+        owner("Always run tests.", 5), owner("Always run tests. Even once.", 110),
+        owner("Always run tests.\n\n[Attached: draft.png]", 108),
+        TranscriptItem::System { text: "Always run tests.".into(), ts: Some(110) },
+    ];
+    assert_eq!(instruction_offset(&items, &anchor), Some(2));
+    assert_eq!(instruction_offset(&items[3..], &anchor), None);
+}
+
 async fn transcript(state: &State, p: TranscriptParams) -> Result<Page<emp_protocol::TranscriptItem>, RpcError> {
     let thread = get_thread(state, p.thread_id).await?;
     let key = (thread.id.clone(), thread.updated_at, source_files(&thread));
@@ -431,14 +542,21 @@ async fn transcript(state: &State, p: TranscriptParams) -> Result<Page<emp_proto
                 .await
                 .map_err(|e| error(codes::INTERNAL, e.to_string()))?
                 .map_err(internal)?;
+            let mut items = items;
+            for item in &mut items {
+                crate::memory::strip_item(item);
+            }
             let items = Arc::new(items);
             state.cache_transcript(key, items.clone());
             items
         }
     };
     let total = items.len() as u32;
-    let offset = p.offset.unwrap_or(0).min(total);
     let limit = p.limit.unwrap_or(DEFAULT_TRANSCRIPT_PAGE).clamp(1, MAX_TRANSCRIPT_PAGE);
+    let offset = match p.anchor.as_ref() {
+        Some(anchor) => instruction_offset(&items, anchor).unwrap_or_else(|| total.saturating_sub(limit)),
+        None => p.offset.unwrap_or(0).min(total),
+    };
     let end = (offset + limit).min(total);
     Ok(Page { items: items[offset as usize..end as usize].to_vec(), total, offset })
 }
@@ -516,6 +634,48 @@ pub fn project_files(root: &str, limit: usize) -> emp_protocol::ProjectFiles {
     let truncated = entries.len() > limit;
     entries.truncate(limit);
     emp_protocol::ProjectFiles { root_path: root.to_string(), exists, entries, truncated }
+}
+
+#[cfg(test)]
+mod thread_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn invalid_saves_do_not_change_the_collection_or_notify() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().to_path_buf()).unwrap();
+        let mut messages = state.notify.subscribe();
+        for raw in [json!({"threadId": "t"}), json!({"saved": true}), json!({"threadId": "t", "saved": "no"})] {
+            let err = dispatch(&state, methods::THREADS_SET_SAVED, raw).await.unwrap_err();
+            assert_eq!(err.code, codes::INVALID_PARAMS);
+        }
+        let raw = json!({"threadId":"unknown", "saved":true});
+        let err = dispatch(&state, methods::THREADS_SET_SAVED, raw).await.unwrap_err();
+        assert_eq!(err.code, codes::NOT_FOUND);
+        assert_eq!(dispatch(&state, methods::THREADS_SAVED, Value::Null).await.unwrap(), json!([]));
+        assert!(messages.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn reset_is_explicit_and_invalid_requests_do_not_broadcast() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().to_path_buf()).unwrap();
+        let mut messages = state.notify.subscribe();
+        for raw in [
+            json!({"threadId": "t"}),
+            json!({"threadId": "t", "title": "  "}),
+            json!({"threadId": "t", "title": 123}),
+            json!({"threadId": "t", "title": "two\nlines"}),
+        ] {
+            let err = dispatch(&state, methods::THREADS_RENAME, raw).await.unwrap_err();
+            assert_eq!(err.code, codes::INVALID_PARAMS);
+        }
+        let reset = json!({"threadId": "t", "title": null});
+        let err = dispatch(&state, methods::THREADS_RENAME, reset).await.unwrap_err();
+        assert_eq!(err.code, codes::NOT_FOUND);
+        assert!(messages.try_recv().is_err());
+    }
 }
 
 #[cfg(test)]

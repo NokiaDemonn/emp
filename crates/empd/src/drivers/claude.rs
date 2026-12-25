@@ -45,6 +45,9 @@ pub fn args(spec: &DriverSpec) -> Vec<String> {
         let settings = json!({"permissions": {"allow": spec.grants.rules, "additionalDirectories": spec.grants.dirs}});
         args.extend(["--settings".to_string(), settings.to_string()]);
     }
+    if let Some(effort) = spec.effort.as_deref().filter(|e| matches!(*e, "low" | "medium" | "high" | "xhigh" | "max")) {
+        args.extend(["--effort".into(), effort.into()]);
+    }
     match &spec.resume {
         Some(s) => {
             args.push("--resume".into());
@@ -106,10 +109,13 @@ fn spawn_proc(spec: DriverSpec, mut proc: Proc) -> (DriverHandle, mpsc::Unbounde
     tokio::spawn(async move {
         let mut mapper = Mapper { autonomy: spec.autonomy, dirs: spec.grants.dirs.clone(), ..Mapper::default() };
         let mut seq = 0u64;
+        let mut pending_setting = None;
+        let mut setting_error = None;
         let mut shutting_down = false;
         loop {
+            let deadline = pending_setting.as_ref().map(|(_, deadline)| *deadline).unwrap_or_else(tokio::time::Instant::now);
             tokio::select! {
-                cmd = cmd_rx.recv(), if !shutting_down => {
+                cmd = cmd_rx.recv(), if !shutting_down && pending_setting.is_none() => {
                     let rec = match cmd {
                         Some(DriverCmd::Prompt(t)) => {
                             let _ = ev_tx.send(DriverEvent::TurnStarted);
@@ -124,6 +130,13 @@ fn spawn_proc(spec: DriverSpec, mut proc: Proc) -> (DriverHandle, mpsc::Unbounde
                             seq += 1;
                             let _ = ev_tx.send(DriverEvent::Item(system(format!("Model: {m}"))));
                             json!({"type": "control_request", "request_id": format!("emp-model-{seq}"), "request": {"subtype": "set_model", "model": m}})
+                        }
+                        Some(DriverCmd::SetEffort { level, .. }) => {
+                            seq += 1;
+                            let effort = (level != "default").then_some(level);
+                            json!({"type": "control_request", "request_id": format!("emp-effort-{seq}"), "request": {
+                                "subtype": "apply_flag_settings", "settings": {"effortLevel": effort}
+                            }})
                         }
                         Some(DriverCmd::Answer { id, value, cancelled, .. }) => {
                             let (events, reply) = mapper.answer(&id, value.as_deref(), cancelled);
@@ -153,10 +166,20 @@ fn spawn_proc(spec: DriverSpec, mut proc: Proc) -> (DriverHandle, mpsc::Unbounde
                     };
                     if let Err(e) = proc.send(&rec).await {
                         let _ = ev_tx.send(DriverEvent::Item(system(format!("claude: could not write: {e}"))));
+                    } else if matches!(rec["request"]["subtype"].as_str(), Some("set_model" | "apply_flag_settings")) {
+                        pending_setting = Some((rec["request_id"].clone(), tokio::time::Instant::now() + std::time::Duration::from_secs(15)));
                     }
                 }
                 rec = proc.next() => {
                     let Some(rec) = rec else { break };
+                    let response = &rec["response"];
+                    if rec["type"] == "control_response" && pending_setting.as_ref().is_some_and(|(id, _)| response["request_id"] == *id) {
+                        pending_setting = None;
+                        if response["subtype"] == "error" {
+                            setting_error = Some(format!("Claude: {}", response["error"].as_str().unwrap_or("model or effort change refused")));
+                            break;
+                        }
+                    }
                     for e in mapper.handle(&rec) {
                         let _ = ev_tx.send(e);
                     }
@@ -164,15 +187,19 @@ fn spawn_proc(spec: DriverSpec, mut proc: Proc) -> (DriverHandle, mpsc::Unbounde
                         let _ = proc.send(&reply).await;
                     }
                 }
+                _ = tokio::time::sleep_until(deadline), if pending_setting.is_some() => {
+                    setting_error = Some("Claude did not acknowledge the model or effort change.".into());
+                    break;
+                }
             }
         }
         cmd_rx.close();
         proc.shutdown().await;
         let status = proc.child.wait().await.ok();
-        let error = (!shutting_down).then(|| {
+        let error = setting_error.or_else(|| (!shutting_down).then(|| {
             let code = status.and_then(|s| s.code()).map_or("signal".into(), |c| c.to_string());
             format!("claude exited ({code}): {}", proc.stderr_summary())
-        });
+        }));
         let _ = ev_tx.send(DriverEvent::Exited(error));
     });
     (DriverHandle { cmds: cmd_tx, pid, caps: CAPS }, ev_rx)
@@ -493,23 +520,23 @@ mod tests {
         json!({"type": "control_request", "request_id": rid, "request": {
             "subtype": "can_use_tool", "tool_name": "Bash", "display_name": "Bash", "input": input,
             "description": "List the game folder", "permission_suggestions": suggestions,
-            "blocked_path": "/Users/demo/Projects/sample project",
+            "blocked_path": "/Users/o/Desktop/survivor games",
         }})
     }
 
     #[test]
     fn permission_requests_become_cards() {
         let mut m = Mapper { autonomy: 1, ..Mapper::default() };
-        let input = json!({"command": "ls \"/Users/demo/Projects/sample project\""});
+        let input = json!({"command": "ls \"/Users/o/Desktop/survivor games\""});
         let suggestions = json!([
             {"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}], "behavior": "allow", "destination": "localSettings"},
-            {"type": "addDirectories", "directories": ["/Users/demo/Projects/sample project"], "destination": "session"}
+            {"type": "addDirectories", "directories": ["/Users/o/Desktop/survivor games"], "destination": "session"}
         ]);
         let ev = m.handle(&can_use_tool("r1", input.clone(), suggestions));
         let DriverEvent::Ask(q) = &ev[0] else { panic!("no card") };
         assert_eq!((q.id.as_str(), q.title.as_str()), ("claude:r1", "Run this command?"));
         assert_eq!(q.options, [ALLOW, ALLOW_CHAT, DENY]);
-        assert!(q.message.as_deref().unwrap().ends_with("Outside this chat's folders: /Users/demo/Projects/sample project"));
+        assert!(q.message.as_deref().unwrap().ends_with("Outside this chat's folders: /Users/o/Desktop/survivor games"));
         assert!(m.replies.is_empty());
 
         // Allow for this chat: Claude keeps the rules for the session, EMP for the thread.
@@ -521,7 +548,7 @@ mod tests {
         assert!(r["updatedPermissions"].as_array().unwrap().iter().all(|s| s["destination"] == "session"));
         assert!(matches!(&ev[0], DriverEvent::Unask(id) if id == "claude:r1"));
         let DriverEvent::Granted(g) = &ev[1] else { panic!("no grant") };
-        assert_eq!(g, &emp_core::Grants { dirs: vec!["/Users/demo/Projects/sample project".into()], rules: vec!["Bash(ls:*)".into()] });
+        assert_eq!(g, &emp_core::Grants { dirs: vec!["/Users/o/Desktop/survivor games".into()], rules: vec!["Bash(ls:*)".into()] });
         // Answered once only.
         assert!(m.answer("claude:r1", Some(ALLOW), false).1.is_none());
 

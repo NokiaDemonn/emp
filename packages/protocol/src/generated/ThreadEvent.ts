@@ -6,4 +6,4 @@ import type { TranscriptItem } from "./TranscriptItem";
 /**
  * Push: something happened in a live thread.
  */
-export type ThreadEvent = { "type": "state", live: LiveThread, } | { "type": "item", threadId: string, item: TranscriptItem, } | { "type": "partial", threadId: string, kind: PartialKind, text: string, } | { "type": "transcriptChanged", threadId: string, };
+export type ThreadEvent = { "type": "starting", startId: string, threadId: string, } | { "type": "state", live: LiveThread, } | { "type": "item", threadId: string, item: TranscriptItem, } | { "type": "partial", threadId: string, kind: PartialKind, text: string, } | { "type": "transcriptChanged", threadId: string, };

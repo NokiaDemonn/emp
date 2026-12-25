@@ -1,8 +1,10 @@
+import { ConfirmButton } from "../components/controls";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import type { Thread, TranscriptItem } from "@emp/protocol";
 import { ClampedText, EmptyState, ErrorState, Field, HarnessBadge, LoadingState } from "../components/common";
 import {
   AttachButton,
+  useComposerHeight,
   DraftFiles,
   DropHint,
   commandRun,
@@ -15,24 +17,26 @@ import {
   ScheduledTag,
   useSlashMenu,
 } from "../components/ComposerParts";
+import { useTurnMemory } from "../components/SharedMemory";
+import { usePromptCoach } from "../components/PromptCoach";
+import { useDictation } from "../components/Dictation";
 import { IconChevron, IconClock, IconCopy, IconSend, IconStop } from "../components/icons";
 import { folderLines, splitAttachments } from "../lib/attach";
 import { CommandCard, QuestionCards } from "../components/ChatCards";
 import { ElsewhereBar, GoalBar, ScheduleBar } from "../components/SessionBars";
 import { newScheduleDraft } from "../lib/schedule";
-import { Markdown } from "../components/Markdown";
-import { Picker } from "../components/Picker";
+import { EffortPicker, Picker } from "../components/Picker";
 import { TerminalView } from "../components/TerminalView";
-import { scheduleDone, shortPath, stripContext, stripMarkdown } from "../lib/format";
+import { PhoneSheet, useCompact } from "../components/PhoneSheet";
+import { Collapsible, LiveActivity, LONG_TEXT_LIMIT } from "../components/LiveActivity";
+import { MarkdownDirectory } from "../components/Markdown";
+import { shortPath, stripContext, stripMarkdown } from "../lib/format";
 import { earlierRange, laterRange } from "../lib/paging";
 import { formatDateTime } from "../lib/time";
 import { isCopilotModel } from "../lib/models";
 import { useHost, useWorkspace, useWorkspaceStore } from "../store/context";
 import { CHAT_HARNESSES, liveFor, projectName } from "../store/workspace";
 import { canTerminal } from "./TabBar";
-
-/** Characters shown before "Show all" in expanded tool output and long messages. */
-const LONG_TEXT_LIMIT = 20_000;
 
 /** Orion-only chats (stored in orion.db) have no harness session to continue. */
 function orionOnly(t: Thread): boolean {
@@ -43,23 +47,30 @@ function canChat(t: Thread): boolean {
   return !orionOnly(t) && CHAT_HARNESSES.includes(t.harness);
 }
 
-export function ThreadView() {
+export function ThreadView({ pending }: { pending: boolean }) {
+  const compact = useCompact();
+  const toggleDetails = useWorkspace((s) => s.toggleDetails);
   const thread = useWorkspace((s) => s.thread);
   const paneTerminalId = useWorkspace((s) => s.paneTerminalId);
   const details = useWorkspace((s) => s.detailsOpen);
   const chatOwner = useWorkspace((s) => (s.selectedThreadId ? liveFor(s, s.selectedThreadId)?.owner : undefined));
-  const drop = useFileDrop(thread.data?.id ?? "");
-  const droppable = !!thread.data && canChat(thread.data) && chatOwner !== "terminal";
+  const data = pending ? null : thread.data;
+  const drop = useFileDrop(data?.id ?? "");
+  const droppable = !!data && canChat(data) && chatOwner !== "terminal";
 
   return (
     <section className="emp-detail" data-orion-ui="panel" aria-label="Thread" {...(droppable ? drop.props : {})}>
       <DropHint dropping={droppable && drop.dropping} />
-      {thread.status === "loading" && !thread.data && <LoadingState label="Loading thread…" />}
-      {thread.status === "error" && !thread.data && <ErrorState message={thread.error ?? "Could not load thread"} />}
-      {thread.data && details && <ThreadDetails thread={thread.data} />}
-      <Transcript />
-      {thread.data && paneTerminalId && <TerminalPane terminalId={paneTerminalId} />}
-      {thread.data && <Composer thread={thread.data} />}
+      {!pending && thread.status === "loading" && !data && <LoadingState label="Loading thread…" />}
+      {!pending && thread.status === "error" && !data && <ErrorState message={thread.error ?? "Could not load thread"} />}
+      {data && details && (compact
+        ? <PhoneSheet title="Details" close={toggleDetails}><ThreadDetails thread={data} /></PhoneSheet>
+        : <ThreadDetails thread={data} />)}
+      <MarkdownDirectory value={data?.cwd ?? null}>
+        <Transcript pending={pending} />
+      </MarkdownDirectory>
+      {data && paneTerminalId && <TerminalPane terminalId={paneTerminalId} />}
+      {data && <Composer key={data.id} thread={data} />}
     </section>
   );
 }
@@ -141,20 +152,25 @@ function ResumeBox() {
   );
 }
 
-function Transcript() {
+function Transcript({ pending }: { pending: boolean }) {
   const tr = useWorkspace((s) => s.transcript);
+  const open = useWorkspace((s) => s.openThread);
   const loadEarlier = useWorkspace((s) => s.loadEarlier);
   const loadLater = useWorkspace((s) => s.loadLater);
   const scrollRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ height: number; top: number } | null>(null);
   const running = useWorkspace((s) => liveFor(s, s.selectedThreadId)?.status === "running");
-  const { stuck, toBottom } = useStickToBottom(scrollRef, innerRef, `${tr.threadId}:${tr.status === "loading" ? "" : "ready"}`);
+  const hasLive = useWorkspace((s) => s.liveView.threadId === s.selectedThreadId && (!!s.liveView.partial || !!s.liveView.tail.length));
+  const busy = pending || running || hasLive;
+  const { stuck, toBottom, toSource } = useStickToBottom(scrollRef, innerRef, pending ? "starting" : `${tr.threadId}:${busy || tr.items.length ? "visible" : tr.status}`);
 
-  // Open at the newest message.
+  // Source links open on the matching instruction instead of following new content.
   useLayoutEffect(() => {
-    if (tr.status === "ready") toBottom();
-  }, [tr.threadId, tr.status, toBottom]);
+    if (tr.status !== "ready") return;
+    if (tr.instruction !== undefined) toSource();
+    else toBottom();
+  }, [tr.threadId, tr.status, tr.instruction, toBottom, toSource]);
 
   // Sending (a turn starts) always brings the newest reply into view.
   useEffect(() => {
@@ -170,12 +186,12 @@ function Transcript() {
     el.scrollTop = a.top + (el.scrollHeight - a.height);
   }, [tr.start]);
 
-  if (tr.status === "loading") return <LoadingState label="Loading transcript…" />;
-  if (tr.status === "error" && tr.items.length === 0) return <ErrorState message={tr.error ?? "Could not load transcript"} />;
-  if (tr.status === "ready" && tr.total === 0) return <EmptyState title="Empty transcript" hint="This session has no messages EMP can show." />;
+  if (!busy && tr.status === "loading") return <LoadingState label="Loading transcript…" />;
+  if (!busy && tr.status === "error" && tr.items.length === 0) return <ErrorState message={tr.error ?? "Could not load transcript"} />;
+  if (!busy && tr.status === "ready" && tr.total === 0) return <EmptyState title="Empty transcript" hint="This session has no messages EMP can show." />;
 
-  const earlier = earlierRange(tr);
-  const later = laterRange(tr);
+  const earlier = !pending && earlierRange(tr);
+  const later = !pending && laterRange(tr);
 
   return (
     <div ref={scrollRef} className="emp-transcript" aria-label="Transcript">
@@ -197,9 +213,12 @@ function Transcript() {
             </button>
           </div>
         )}
-        {tr.items.map((item, i) => (
-          <TranscriptEntry key={tr.start + i} item={item} />
-        ))}
+        {!pending && tr.items.map((item, i) => tr.start + i === tr.instruction
+          ? <div key={tr.start + i} className="emp-memory-source" aria-label="Source of preference">
+              <small>Source of preference</small>
+              <TranscriptEntry item={item} />
+            </div>
+          : <TranscriptEntry key={tr.start + i} item={item} />)}
         {later && (
           <div className="emp-transcript__pager">
             <button type="button" className="emp-button" data-orion-ui="button" disabled={tr.loadingLater} onClick={() => void loadLater()}>
@@ -207,11 +226,11 @@ function Transcript() {
             </button>
           </div>
         )}
-        {!later && <LiveTail />}
-        {tr.error && tr.items.length > 0 && <ErrorState message={tr.error} />}
+        {!later && <LiveTail pending={pending} />}
+        {!pending && tr.error && <ErrorState message={tr.error} />}
       </div>
-      {!stuck && (
-        <button type="button" className="emp-jump" onClick={toBottom}>
+      {(!stuck || later) && (
+        <button type="button" className="emp-jump" onClick={() => later && tr.threadId ? void open(tr.threadId) : toBottom()}>
           <IconChevron open />
           Jump to latest
         </button>
@@ -277,49 +296,35 @@ function useStickToBottom(scrollRef: RefObject<HTMLDivElement | null>, innerRef:
     // Re-attach when the transcript element itself is replaced (another thread, loading → ready).
   }, [mountKey, scrollRef, innerRef, pin]);
 
-  return { stuck, toBottom };
+  const toSource = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    stuckRef.current = el.scrollHeight <= el.clientHeight;
+    setStuck(stuckRef.current);
+    programmatic.current = false;
+    el.scrollTop = 0;
+  }, [scrollRef]);
+
+  return { stuck, toBottom, toSource };
 }
 
 /** Items streamed since the transcript was fetched, plus the block being written right now. */
-function LiveTail() {
-  const view = useWorkspace((s) => s.liveView);
+function LiveTail({ pending }: { pending: boolean }) {
+  const starting = useWorkspace((s) => pending ? s.starting : null);
+  const live = useWorkspace((s) => s.liveView);
   const selected = useWorkspace((s) => s.selectedThreadId);
   const running = useWorkspace((s) => liveFor(s, s.selectedThreadId)?.status === "running");
 
-  if (view.threadId !== selected) return null;
+  // Keep these rows mounted across the permanent id handoff, including expanded activity.
+  if (pending ? !starting : live.threadId !== selected) return null;
+  const view = starting ?? live;
+  const status = starting && view.tail.length === 1 ? `Starting ${starting.agent}…` : starting || running ? "Working" : null;
   return (
     <>
       {view.tail.map((item, i) => (
         <TranscriptEntry key={`live-${i}`} item={item} />
       ))}
-      {view.partial?.kind === "assistant" && (
-        <div className="emp-msg" data-kind="assistant" data-streaming="true">
-          <Markdown className="emp-prose" text={scheduleDone(view.partial.text).text} />
-        </div>
-      )}
-      {view.partial?.kind === "thinking" && (
-        <div className="emp-msg emp-collapsible" data-kind="thinking" data-streaming="true">
-          <div className="emp-collapsible__toggle">
-            <span className="emp-collapsible__label">Thinking</span>
-            <span className="emp-collapsible__preview emp-truncate">{previewText(stripMarkdown(view.partial.text.slice(-400)))}</span>
-          </div>
-        </div>
-      )}
-      {view.partial?.kind === "tool" && (
-        <div className="emp-msg emp-collapsible" data-kind="toolResult" data-streaming="true">
-          <pre className="emp-pre emp-mono">{view.partial.text.slice(-4000)}</pre>
-        </div>
-      )}
-      {running && !view.partial && (
-        <div className="emp-working" role="status">
-          <span className="emp-working__dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          Working
-        </div>
-      )}
+      <LiveActivity partial={view.partial} status={status} />
     </>
   );
 }
@@ -375,6 +380,8 @@ function ThreadModelPicker({ thread }: { thread: Thread }) {
   const loadModels = useWorkspace((s) => s.loadModels);
   const picked = useWorkspace((s) => s.threadModels[thread.id]);
   const setPick = useWorkspace((s) => s.setThreadModel);
+  const effort = useWorkspace((s) => s.threadEfforts[thread.id]);
+  const setEffort = useWorkspace((s) => s.setThreadEffort);
   // A chat that hasn't been imported yet runs on its agent's model.
   const agentModel = useWorkspace((s) => s.agents.data?.find((a) => a.id === thread.agentId)?.model ?? null);
   useEffect(() => {
@@ -393,22 +400,31 @@ function ThreadModelPicker({ thread }: { thread: Thread }) {
   }
   const known = catalogue.find((m) => m.id === current);
   return (
-    <Picker
-      label={known?.label ?? short ?? "Model"}
-      title="Model for this chat, from your next message on"
-      value={current}
-      onChange={(id) => setPick(thread.id, id)}
-      onOpen={() => void loadModels(thread.harness, profile || null, true)}
-      options={[
-        ...(current && !known ? [{ id: current, label: short!, detail: <span className="emp-mono">current</span> }] : []),
-        ...catalogue.map((m) => ({ id: m.id, label: m.label, group: m.group ?? undefined })),
-      ]}
-    />
+    <>
+      <Picker
+        label={known?.label ?? short ?? "Model"}
+        title="Model for this chat, from your next message on"
+        value={current}
+        onChange={(id) => setPick(thread.id, id)}
+        onOpen={() => void loadModels(thread.harness, profile || null, true)}
+        options={[
+          ...(current && !known ? [{ id: current, label: short!, detail: <span className="emp-mono">current</span> }] : []),
+          ...catalogue.map((m) => ({ id: m.id, label: m.label, group: m.group ?? undefined })),
+        ]}
+      />
+      <EffortPicker
+        levels={known?.efforts}
+        value={effort ?? (current === thread.model ? thread.effort : null)}
+        onChange={(level) => setEffort(thread.id, level)}
+      />
+    </>
   );
 }
 
-/** Enter sends (steers while a turn runs) · ⌘/Ctrl+Enter queues a follow-up · Esc Esc stops. */
+/** Desktop Enter sends or steers. Phone Return adds a line, with send actions on the toolbar. */
 function Composer({ thread }: { thread: Thread }) {
+  const compact = useCompact();
+  const [sendOptions, setSendOptions] = useState(false);
   const live = useWorkspace((s) => liveFor(s, thread.id));
   const composer = useWorkspace((s) => s.composer);
   const send = useWorkspace((s) => s.send);
@@ -418,23 +434,28 @@ function Composer({ thread }: { thread: Thread }) {
   const runCommand = useWorkspace((s) => s.runCommand);
   const runNative = useWorkspace((s) => s.runNative);
   const setComposerError = useWorkspace((s) => s.setComposerError);
-  const setNewAgent = useWorkspace((s) => s.setNewThreadAgent);
   const openNew = useWorkspace((s) => s.setNewThreadOpen);
-  const clearDraft = useWorkspace((s) => s.clearDraft);
   const editSchedule = useWorkspace((s) => s.editSchedule);
   const store = useWorkspaceStore();
   const host = useHost();
   const draft = useDraft(thread.id);
+  const { text, setText } = draft;
   const onPaste = usePasteFiles(thread.id);
-  const [text, setText] = useState("");
   const [lastEsc, setLastEsc] = useState(0);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const running = live?.status === "running";
+  const held = live && live.queued.length > 0 && !running && live.status !== "needs-input";
+  const canType = canChat(thread) && live?.owner !== "terminal";
+  const memory = useTurnMemory(thread.id, { projectId: thread.projectId, threadId: thread.id, agentId: thread.agentId }, thread.harness, canType);
+  const voice = useDictation(thread.id, inputRef, composer.sending || !canType);
+  useEffect(() => {
+    if (!running || !compact) setSendOptions(false);
+  }, [running, compact]);
 
   const submitText = async (raw: string, mode: "prompt" | "steer" | "follow-up", force = false) => {
     const msg = raw.trim();
     const attached = draft.ids.length + draft.folders.length;
-    if ((!msg && attached === 0) || draft.uploading) return;
+    if (voice.active || (!msg && attached === 0) || draft.uploading) return;
     const name = raw.startsWith("/") && attached === 0 ? slashName(msg) : null;
     const commands = name ? await slash.ensure() : [];
     const run = name ? commandRun(msg, commands) : "chat";
@@ -445,7 +466,7 @@ function Composer({ thread }: { thread: Thread }) {
     }
     // Commands that need the harness's own UI (`/login`, `/settings`, …) open in a card here.
     if (run === "terminal") {
-      if (await runCommand(msg, { threadId: thread.id })) setText("");
+      if (await runCommand(msg, { threadId: thread.id })) draft.sent();
       return;
     }
     if (run === "native") {
@@ -455,12 +476,11 @@ function Composer({ thread }: { thread: Thread }) {
         const items = [...st.transcript.items, ...(st.liveView.threadId === thread.id ? st.liveView.tail : [])];
         const last = items.reverse().find((i) => i.kind === "assistant");
         if (last && last.kind === "assistant") void host.clipboard?.write(last.text);
-        setText("");
+        draft.sent();
       } else if (name === "new") {
-        setNewAgent(thread.agentId);
         openNew(true);
-        setText("");
-      } else if (await runNative(thread.id, msg)) setText("");
+        draft.sent();
+      } else if (await runNative(thread.id, msg)) draft.sent();
       return;
     }
     // Claude only reads inside the folders it was given, so a dropped folder is given first.
@@ -468,22 +488,15 @@ function Composer({ thread }: { thread: Thread }) {
       for (const dir of draft.folders) if (!(await runNative(thread.id, `/add-dir ${dir}`))) return;
     }
     const full = draft.folders.length ? [msg, folderLines(draft.folders)].filter(Boolean).join("\n\n") : msg;
-    if (await send(full, mode, force, draft.ids)) {
-      setText("");
-      clearDraft(thread.id);
-    }
+    if (await send(full, mode, force, draft.ids, thread.id, memory.turn(msg))) draft.sent();
   };
   const slash = useSlashMenu(thread.harness, thread.agentId, text, setText, (t) => void submitText(t, running ? "steer" : "prompt"));
 
-  useEffect(() => setText(""), [thread.id]);
+  const coach = usePromptCoach(thread.id, draft, inputRef, voice.active || running || !canType || composer.sending,
+    thread.model ?? "", () => submitText(text, "prompt"));
 
   // Grow with the text, up to the CSS max-height.
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+  useComposerHeight(inputRef, text, canType);
 
   if (!canChat(thread)) {
     return (
@@ -510,7 +523,8 @@ function Composer({ thread }: { thread: Thread }) {
     );
   }
 
-  const submit = (mode: "prompt" | "steer" | "follow-up", force = false) => submitText(text, mode, force);
+  const submit = (mode: "prompt" | "steer" | "follow-up", force = false) =>
+    coach.submit(mode === "prompt" && !force ? undefined : () => submitText(text, mode, force));
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(e)) return;
@@ -523,7 +537,7 @@ function Composer({ thread }: { thread: Thread }) {
       } else setLastEsc(now);
       return;
     }
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!compact || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       if (e.metaKey || e.ctrlKey) void submit("follow-up");
       else void submit(running ? "steer" : "prompt");
@@ -533,31 +547,38 @@ function Composer({ thread }: { thread: Thread }) {
   const busyElsewhere = composer.error?.includes("retry with force");
   return (
     <div className="emp-composer">
-      <ElsewhereBar thread={thread} />
-      <GoalBar thread={thread} />
-      <ScheduleBar thread={thread} />
-      <CommandCard scope={thread.id} />
-      <QuestionCards threadId={thread.id} />
-      {live?.status === "failed" && live.error && <div className="emp-alert">{live.error}</div>}
-      {composer.error && (
-        <div className="emp-alert" role="alert">
-          <span>{composer.error}</span>
-          {busyElsewhere && (
-            <span className="emp-alert__actions">
-              <button type="button" className="emp-link" onClick={() => void submit("prompt", true)}>
-                Send anyway
-              </button>
-              <button type="button" className="emp-link" onClick={() => void takeover(true)}>
-                Open in terminal anyway
-              </button>
-            </span>
-          )}
-        </div>
-      )}
-      <div className="emp-composer__card" data-running={running || undefined}>
+      <div className="emp-composer__updates">
+        <ElsewhereBar thread={thread} />
+        <GoalBar thread={thread} />
+        <ScheduleBar thread={thread} />
+        <CommandCard scope={thread.id} />
+        <QuestionCards threadId={thread.id} />
+        {live?.status === "failed" && live.error && <div className="emp-alert">{live.error}</div>}
+        {composer.error && (
+          <div className="emp-alert" role="alert">
+            <span>{composer.error}</span>
+            {busyElsewhere && (
+              <span className="emp-alert__actions">
+                <button type="button" className="emp-link" onClick={() => void submit("prompt", true)}>
+                  Send anyway
+                </button>
+                <button type="button" className="emp-link" onClick={() => void takeover(true)}>
+                  Open in terminal anyway
+                </button>
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="emp-composer__card" onKeyDownCapture={voice.onKeyDownCapture} data-running={running || undefined}>
         {live && live.queued.length > 0 && (
           <div className="emp-queue">
-            <span className="emp-queue__label">Queued</span>
+            <span className="emp-queue__label">{held ? "Held" : "Queued"}</span>
+            {held && <>
+              {host.clipboard && <button type="button" className="emp-link"
+                onClick={() => void host.clipboard?.write(live.queued.join("\n\n"))}>Copy text</button>}
+              <ConfirmButton label="Clear queue" confirm="Clear all?" className="emp-link" onConfirm={() => void interrupt()} />
+            </>}
             {live.queued.map((q, i) => (
               <span key={i} className="emp-queue__item emp-truncate" title={q}>
                 {q}
@@ -565,51 +586,77 @@ function Composer({ thread }: { thread: Thread }) {
             ))}
           </div>
         )}
-        {slash.menu}
+        {voice.status}
+        {coach.panel}
+        {!voice.active && slash.menu}
         <DraftFiles draft={thread.id} agentId={thread.agentId} grants={thread.harness === "claude"} />
         <div className="emp-composer__row">
-          <AttachButton draft={thread.id} disabled={composer.sending} />
           <textarea
             ref={inputRef}
             className="emp-composer__input"
             data-orion-ui="input"
             rows={1}
             onPaste={onPaste}
+            onDrop={memory.markExternal}
             aria-label={`Message ${thread.harness}`}
-            title={running ? "↵ steer · ⌘↵ queue · esc esc stop" : "↵ send · shift ↵ new line"}
+            title={compact ? undefined : running ? "↵ steer · ⌘↵ queue · esc esc stop" : "↵ send · shift ↵ new line"}
             placeholder={running ? "Steer the running turn…" : "Ask anything, / for commands"}
             value={text}
+            readOnly={voice.active}
             disabled={composer.sending}
             onChange={(e) => setText(e.target.value)}
+            {...coach.events}
             onKeyDown={onKeyDown}
           />
           <div className="emp-composer__controls">
-            <ThreadModelPicker thread={thread} />
-            <button
-              type="button"
-              className="emp-icon-button"
-              aria-label="Schedule a message in this thread"
-              title="Schedule this message: send it here later, or on a timetable"
-              onClick={() => editSchedule(newScheduleDraft(null, { threadId: thread.id, prompt: text.trim(), title: "" }))}
-            >
-              <IconClock />
-            </button>
-            {running ? (
-              <button type="button" className="emp-send" data-stop aria-label="Stop" title="Stop (esc esc)" onClick={() => void interrupt()}>
-                <IconStop />
-              </button>
-            ) : (
+            <AttachButton draft={thread.id} disabled={composer.sending} />
+            {memory.button}
+            <div className="emp-composer__choices">
+              <ThreadModelPicker thread={thread} />
+            </div>
+            <div className="emp-composer__actions">
               <button
                 type="button"
-                className="emp-send"
-                aria-label="Send"
-                title="Send (↵)"
-                disabled={(!text.trim() && draft.ids.length + draft.folders.length === 0) || draft.uploading || composer.sending}
-                onClick={() => void submit("prompt")}
+                className="emp-icon-button"
+                aria-label="Schedule a message in this thread"
+                disabled={voice.active}
+                title="Schedule this message: send it here later, or on a timetable"
+                onClick={() => editSchedule(newScheduleDraft(null, { threadId: thread.id, prompt: text.trim(), title: "" }))}
               >
-                <IconSend />
+                <IconClock />
               </button>
-            )}
+              {coach.button}
+              {voice.button}
+              {compact && running && (text.trim() || draft.files.length > 0) && (
+                <button type="button" className="emp-send" aria-label="Send options" disabled={voice.active || draft.uploading || composer.sending} onClick={() => setSendOptions(true)}>
+                  <IconSend />
+                </button>
+              )}
+              {running && sendOptions && compact && (
+                <PhoneSheet title="Send options" close={() => setSendOptions(false)}>
+                  <div className="emp-phone-send">
+                    <button type="button" className="emp-button" onClick={() => { setSendOptions(false); void submit("steer"); }}>Steer this turn</button>
+                    <button type="button" className="emp-button" onClick={() => { setSendOptions(false); void submit("follow-up"); }}>Queue for the next turn</button>
+                  </div>
+                </PhoneSheet>
+              )}
+              {running ? (
+                <button type="button" className="emp-send" data-stop aria-label="Stop" title="Stop (esc esc)" onClick={() => void interrupt()}>
+                  <IconStop />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="emp-send"
+                  aria-label="Send"
+                  title="Send (↵)"
+                  disabled={voice.active || (!text.trim() && draft.ids.length + draft.folders.length === 0) || draft.uploading || composer.sending}
+                  onClick={() => void submit("prompt")}
+                >
+                  <IconSend />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -666,39 +713,3 @@ const TranscriptEntry = memo(function TranscriptEntry({ item }: { item: Transcri
       );
   }
 });
-
-interface CollapsibleProps {
-  kind: string;
-  label: string;
-  preview: string;
-  body: string;
-  mono?: boolean;
-  markdown?: boolean;
-  error?: boolean;
-}
-
-/** Collapsed by default; the body is only rendered once expanded. */
-function Collapsible({ kind, label, preview, body, mono, markdown, error }: CollapsibleProps) {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="emp-msg emp-collapsible" data-kind={kind} data-error={error || undefined}>
-      <button type="button" className="emp-collapsible__toggle" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span className="emp-collapsible__chevron">
-          <IconChevron open={open} />
-        </span>
-        <span className="emp-collapsible__label">{label}</span>
-        {!open && preview && (
-          <span className="emp-collapsible__preview emp-truncate" data-orion-ui="muted">
-            {preview}
-          </span>
-        )}
-      </button>
-      {open &&
-        (markdown ? (
-          <Markdown className="emp-collapsible__body" text={body} limit={LONG_TEXT_LIMIT} />
-        ) : (
-          <ClampedText className={mono ? "emp-pre emp-mono" : "emp-msg__text"} text={body} limit={LONG_TEXT_LIMIT} />
-        ))}
-    </div>
-  );
-}

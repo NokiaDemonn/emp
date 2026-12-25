@@ -12,6 +12,8 @@
       {
         "label": "main",
         "title": "EMP",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 1440,
         "height": 900,
         "minWidth": 900,
@@ -43,6 +45,7 @@
     ],
     "macOS": {
       "signingIdentity": "-",
+      "entitlements": "Entitlements.plist",
       "minimumSystemVersion": "13.0"
     },
     "resources": {

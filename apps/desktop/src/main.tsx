@@ -90,6 +90,31 @@ function WebRoot() {
   return client ? <EmpWorkspace client={client} host={host} /> : null;
 }
 
-createRoot(document.getElementById("root")!).render(
+const root = document.getElementById("root")!;
+// iOS can pan the layout viewport when a field gains focus. Fit the entire
+// app to the visible rectangle, including its offset, without fighting zoom.
+const viewport = window.visualViewport;
+if (!inTauri && viewport) {
+  let frame = 0;
+  const fit = () => {
+    frame = 0;
+    if (Math.abs(viewport.scale - 1) > 0.01) return;
+    root.style.height = `${viewport.height}px`;
+    root.style.top = `${viewport.offsetTop}px`;
+  };
+  const schedule = () => { if (!frame) frame = requestAnimationFrame(fit); };
+  fit();
+  viewport.addEventListener("resize", schedule);
+  viewport.addEventListener("scroll", schedule);
+  window.addEventListener("pageshow", schedule);
+  import.meta.hot?.dispose(() => {
+    cancelAnimationFrame(frame);
+    viewport.removeEventListener("resize", schedule);
+    viewport.removeEventListener("scroll", schedule);
+    window.removeEventListener("pageshow", schedule);
+  });
+}
+
+createRoot(root).render(
   <StrictMode>{desktopClient ? <EmpWorkspace client={desktopClient} host={host} /> : <WebRoot />}</StrictMode>,
 );

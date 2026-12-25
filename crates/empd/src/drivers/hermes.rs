@@ -227,7 +227,7 @@ impl Mapper {
                 Some(json!({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}}))
             }
             DriverCmd::SetModel(model) => self.set_model(model, next_id, false),
-            DriverCmd::Command { .. } | DriverCmd::Answer { .. } | DriverCmd::Shutdown => None,
+            DriverCmd::SetEffort { .. } | DriverCmd::Command { .. } | DriverCmd::Answer { .. } | DriverCmd::Shutdown => None,
         }
     }
 

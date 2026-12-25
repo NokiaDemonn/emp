@@ -1,6 +1,9 @@
 // EmpHost for EMP.app (Tauri) and a plain browser tab (the dev host). Browser and Tauri APIs
 // (localStorage, navigator.clipboard, Notification, @tauri-apps/*) are allowed here, never in @emp/ui.
-import type { EmpHost } from "@emp/ui";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import type { DictationUpdate, EmpHost, EmpWindowControls } from "@emp/ui";
+import { macPreview, browserPreview } from "./preview";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 const PREFS_PREFIX = "emp:prefs:";
 
@@ -23,10 +26,70 @@ async function tauriNotify(title: string, body?: string) {
   n.sendNotification({ title, body });
 }
 
+function macWindowControls(): EmpWindowControls {
+  const view = getCurrentWindow();
+  const report = (err: unknown) => console.warn("[emp] window control failed", err);
+  return {
+    minimize: () => void view.minimize().catch(report),
+    toggleMaximize: () => void view.toggleMaximize().catch(report),
+    close: () => void view.close().catch(report),
+    startDragging: () => void view.startDragging().catch(report),
+    onMaximizedChange(cb) {
+      let disposed = false;
+      let latest = 0;
+      const refresh = () => {
+        const id = ++latest;
+        void view.isMaximized().then((value) => {
+          if (!disposed && id === latest) cb(value);
+        }).catch(report);
+      };
+      // StrictMode can unmount the rail before the native subscription resolves.
+      let unsubscribe: (() => void) | undefined;
+      void view.onResized(refresh).then((stop) => {
+        if (disposed) return stop();
+        unsubscribe = stop;
+        refresh();
+      }).catch(report);
+      return () => {
+        disposed = true;
+        unsubscribe?.();
+      };
+    },
+  };
+}
+
+const macDictation: NonNullable<EmpHost["dictate"]> = (report) => {
+  const id = crypto.getRandomValues(new Uint32Array(1))[0] || 1;
+  const events = new Channel<DictationUpdate>(report);
+  const failed = () => report({ kind: "error", text: "Dictation couldn't connect. Reopen EMP and try again." });
+  const started = invoke("start_dictation", { id, events });
+  void started.catch(failed);
+  // A tab can close before the bridge has even delivered the start command.
+  const stop = (cancel: boolean) => {
+    void started.then(() => invoke("stop_dictation", { id, cancel })).catch(failed);
+  };
+  return { finish: () => stop(false), cancel: () => stop(true) };
+};
+
 export function createDefaultHost(): EmpHost {
   const clipboard = navigator.clipboard;
+  const mac = inTauri && navigator.platform.startsWith("Mac");
   return {
     kind: inTauri ? "emp-desktop" : "browser",
+    preview: mac ? macPreview : !inTauri ? browserPreview : undefined,
+    windowControls: mac ? macWindowControls() : undefined,
+    dictate: mac ? macDictation : undefined,
+    download(name, data) {
+      if (mac) return data.arrayBuffer().then((bytes) => invoke<boolean>("export_file", bytes, {
+        headers: { "x-emp-filename": encodeURIComponent(name) },
+      }));
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+    },
     notify(title, body, onClick) {
       if (inTauri) {
         pendingClick = onClick ? { run: onClick, at: Date.now() } : null;
@@ -65,8 +128,11 @@ export function createDefaultHost(): EmpHost {
       subscribe: () => () => {},
     },
     openExternal(url) {
+      if (mac) return invoke<boolean>("open_web_url", { url }).catch(() => false);
       window.open(url, "_blank", "noopener,noreferrer");
     },
+    reviewPrompt: mac ? (params) => invoke("review_prompt", { params }) : undefined,
+    openFile: mac ? (path, reveal) => invoke<void>("open_file", { path, reveal }) : undefined,
     clipboard: clipboard
       ? {
           read: () => clipboard.readText(),

@@ -7,7 +7,9 @@
   justify-content: center;
   gap: 14px;
   min-height: 100%;
-  padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px);
+  padding: calc(env(safe-area-inset-top) + 24px) calc(env(safe-area-inset-right) + 20px)
+    calc(env(safe-area-inset-bottom) + 24px) calc(env(safe-area-inset-left) + 20px);
+  overflow-wrap: anywhere;
   background: #ffffff;
   color: rgba(31, 35, 40, 0.94);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
@@ -16,9 +18,13 @@
 
 .pair__mark {
   color: #e8173f;
-  font-family: -apple-system, system-ui, sans-serif;
-  font-size: 96px;
-  line-height: 0.9;
+}
+
+.pair__mark svg {
+  display: block;
+  height: clamp(52px, min(22vw, 18dvh), 96px);
+  width: auto;
+  max-width: 100%;
 }
 
 .pair__title {
@@ -58,13 +64,15 @@
 
 .pair__form {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   width: 100%;
   max-width: 340px;
 }
 
 .pair__input {
-  flex: 1;
+  box-sizing: border-box;
+  flex: 1 1 205px;
   min-width: 0;
   height: 48px;
   padding: 0 14px;
@@ -81,6 +89,7 @@
 }
 
 .pair__button {
+  flex: 1 0 auto;
   height: 48px;
   padding: 0 20px;
   border: 0;
@@ -92,4 +101,19 @@
 
 .pair__button:disabled {
   opacity: 0.5;
+}
+
+@media (max-height: 460px) {
+  .pair { gap: 10px; padding-block: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-bottom) + 16px); }
+  .pair__mark svg { height: 42px; }
+  .pair__title { margin-top: 0; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .pair { background: #1e1e1e; color: #f4f4f5; }
+  .pair__input { background: #282828; color: inherit; border-color: #666; }
+  .pair__input:focus { border-color: #ff5471; }
+  .pair__text, .pair__fine { color: #bcbcc0; }
+  .pair__notice { color: #ffd78a; }
+  .pair__error { color: #ff8fa0; }
 }

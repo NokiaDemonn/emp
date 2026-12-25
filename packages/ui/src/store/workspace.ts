@@ -8,6 +8,7 @@ import type {
   DevServer,
   DoctorReport,
   LiveThread,
+  MemoryTurn,
   ModelOption,
   ProjectFiles,
   PartialKind,
@@ -21,20 +22,27 @@ import type {
   SessionHolder,
   TerminalInfo,
   ThreadGoal,
+  ThreadEvent,
   Harness,
   ImportReport,
   ImportSourceKind,
+  Page,
   Project,
   SpawnSpec,
   Thread,
   ThreadGroup,
   ThreadsListParams,
+  TranscriptAnchor,
   TranscriptItem,
 } from "@emp/protocol";
 import { createStore, type StoreApi } from "zustand/vanilla";
-import type { EmpHost } from "../host";
+import type { EmpHost, PreviewTarget } from "../host";
+import { visit, type PreviewPage } from "../preview/model";
 import type { DroppedFolder } from "../lib/attach";
-import { cleanTitle } from "../lib/format";
+import { isHex } from "../lib/color";
+import type { MemoryChoice } from "../lib/memory";
+import { createThreadTitles, threadTitle, type TitleEdits } from "./threadTitles";
+import { createSavedThreads } from "./savedThreads";
 import { isCopilotModel } from "../lib/models";
 import { DEFAULT_LAYOUT, DEFAULT_SETTINGS, normalizeSettings, type Arrangement, type UiSettings } from "./settings";
 import {
@@ -66,9 +74,10 @@ export interface SukiState {
   error: string | null;
   sending: boolean;
   /** The first message of a conversation that's still being created. */
-  pending: string | null;
+  pending: StartingView | null;
   /** Model for new conversations; null = Suki's own. */
   model: string | null;
+  effort: string | null;
 }
 
 /** A kill in flight, one that outlived SIGTERM (`stuck`), or its error. */
@@ -77,7 +86,8 @@ export type ServerOp = { state: "stopping" | "stuck" } | { state: "error"; error
 /** Open tabs, Hermes-style: the new-thread page, threads (`t:<id>`) and pages (`page:<section>`). */
 export type TabId = "new" | `t:${string}` | `page:${Exclude<Section, "threads">}`;
 
-export type SidebarTab = "threads" | "agents";
+export type SidebarTab = "threads" | "saved" | "agents";
+export type ThreadEditor = { thread: Thread; mode: "rename" | "save" | "editSaved" | "transfer" | "review"; folder?: string };
 export type LoadStatus = "idle" | "loading" | "ready" | "error";
 
 export const HARNESS_FILTERS = ["pi", "hermes", "claude", "codex", "antigravity"] as const satisfies readonly Harness[];
@@ -106,6 +116,7 @@ export interface ThreadListState {
 }
 
 export interface TranscriptState extends Window<TranscriptItem> {
+  instruction?: number;
   threadId: string | null;
   status: LoadStatus;
   error: string | null;
@@ -136,9 +147,30 @@ export interface ImportRunState {
 
 /** Live additions to the open thread since its transcript was last fetched. */
 export interface LiveView {
+  awaitingEcho?: boolean;
   threadId: string | null;
   tail: TranscriptItem[];
   partial: { kind: PartialKind; text: string } | null;
+}
+
+interface StartingView extends LiveView {
+  startId: string;
+}
+
+function beginTurn(text: string): StartingView {
+  return {
+    startId: crypto.getRandomValues(new Uint32Array(4)).join("-"),
+    threadId: null, awaitingEcho: true, tail: [{ kind: "user", text, ts: null }], partial: null,
+  };
+}
+
+/** The first user item is optimistic. Replace it with the driver's echo (including files). */
+function streamUpdate(view: LiveView, ev: Extract<ThreadEvent, { type: "item" | "partial" }>): LiveView {
+  if (ev.type === "partial") return { ...view, partial: ev.text ? { kind: ev.kind, text: ev.text } : null };
+  if (ev.item.kind === "user" && view.awaitingEcho) {
+    return { ...view, awaitingEcho: false, tail: [ev.item, ...view.tail.slice(1)] };
+  }
+  return { ...view, tail: [...view.tail, ev.item], partial: null };
 }
 
 export interface ComposerState {
@@ -195,13 +227,17 @@ export interface WorkspaceState {
   transcript: TranscriptState;
   resume: ResumeState;
   importRun: ImportRunState;
+  importSelection: ImportSourceKind[] | null;
+  welcome: boolean | null;
   /** Sessions EMP holds (driver or takeover terminal), by thread id. */
   live: Record<string, LiveThread>;
   liveView: LiveView;
+  starting: (StartingView & { agent: string }) | null;
   composer: ComposerState;
   /** Models the owner switched chats to in their composers, by thread id; sent with each
    * message (the daemon keeps the pick, so it survives a reload as the thread's model). */
   threadModels: Record<string, string>;
+  threadEfforts: Record<string, string | undefined>;
   terminals: Record<string, TerminalInfo>;
   /** Terminal shown in the thread's terminal pane (side shell or takeover), if any. */
   paneTerminalId: string | null;
@@ -218,22 +254,29 @@ export interface WorkspaceState {
   agentEdit: AgentEditState;
   tabs: TabId[];
   activeTab: TabId;
+  previews: Partial<Record<TabId, PreviewPage>>;
   /** Titles for thread tabs, filled as threads are opened/loaded. */
   tabTitles: Record<string, string>;
+  titleEdits: TitleEdits;
+  threadEditor: ThreadEditor | null;
   sidebarTab: SidebarTab;
   /** Thread details panel (metadata + resume command) is open. */
   detailsOpen: boolean;
-  /** Agent picked in the new-thread composer. */
+  /** One-off choice for this draft. Null follows the saved default, even while preferences load. */
   newThreadAgentId: string | null;
   /** Model override picked in the new-thread composer; null = the agent's own model. */
   newThreadModel: string | null;
+  newThreadEffort: string | null;
   /** Project picked in the composer: undefined follows the sidebar, null means no project. */
   newThreadProjectId: string | null | undefined;
   /** Model catalogues by `harness:profile`. */
   models: Record<string, Resource<ModelOption[]>>;
   /** Slash commands per `harness:agentId`. */
   commands: Record<string, Resource<SlashCommand[]>>;
-  /** Files attached to a message being written, per composer (`new` or a thread id). */
+  /** Unsent drafts stay in this workspace, keyed by thread id or the two new-chat composers. */
+  draftTexts: Record<string, string>;
+  memoryChoices: Record<string, MemoryChoice>;
+  newThreadCwd: string | null;
   drafts: Record<string, DraftFile[]>;
   /** Subagent threads under each expanded parent. */
   children: Record<string, Resource<Thread[]>>;
@@ -241,6 +284,10 @@ export interface WorkspaceState {
   projectCreate: { saving: boolean; error: string | null };
   /** Expanded rows on the Projects page: recent threads and the folder's top level. */
   projectThreads: Record<string, Resource<{ items: Thread[]; total: number }>>;
+  /** Saved conversations, in save order and independent of groups, pins and filters. */
+  savedThreads: Resource<Thread[]>;
+  /** Per-device Spotlight shortcuts. */
+  spotlight: SpotlightPin[];
   /** Theme colour and layout, persisted in host.prefs. */
   settings: UiSettings;
   /** Open Settings overlay page (e.g. "appearance/theme"); null = closed. */
@@ -280,23 +327,32 @@ export interface WorkspaceActions {
   removeFromGroup(threadId: string): Promise<string | null>;
   /** Expands or collapses a group in the sidebar (saved per device). */
   toggleGroup(groupId: string): void;
+  setSpotlight(threadId: string, pinned: boolean, color?: string | null): void;
   /** Saves daemon-wide settings; resolves to an error message, or null when saved. */
   saveDaemonSettings(patch: Partial<DaemonSettings>): Promise<string | null>;
   loadDoctor(): Promise<void>;
+  setThreadEditor(editor: ThreadEditor | null): void;
+  loadSavedThreads(): Promise<void>;
+  setThreadSaved(thread: Thread, saved: boolean): Promise<string | null>;
+  renameThread(thread: Thread, title: string | null): Promise<string | null>;
+  listThreads(params: ThreadsListParams): Promise<Page<Thread>>;
   loadThreads(): Promise<void>;
   loadMoreThreads(): Promise<void>;
-  openThread(threadId: string): Promise<void>;
+  openThread(threadId: string, anchor?: TranscriptAnchor): Promise<void>;
   loadEarlier(): Promise<void>;
   loadLater(): Promise<void>;
   fetchResume(): Promise<void>;
-  runImport(): Promise<void>;
+  setWelcome(open: boolean): void;
+  setImportSelection(selected: ImportSourceKind[]): void;
+  runImport(sources?: ImportSourceKind[]): Promise<void>;
   reconnect(): void;
   // live sessions
   loadLive(): Promise<void>;
   /** Sends to the open thread. While a turn runs, `prompt` queues as a follow-up. */
-  send(text: string, mode?: SendMode, force?: boolean, attachments?: string[]): Promise<boolean>;
+  send(text: string, mode?: SendMode, force?: boolean, attachments?: string[], threadId?: string | null, memory?: MemoryTurn): Promise<boolean>;
   /** Switches a chat's model from its next message on. */
   setThreadModel(threadId: string, model: string): void;
+  setThreadEffort(threadId: string, effort: string): void;
   interrupt(): Promise<void>;
   takeover(force?: boolean): Promise<void>;
   release(): Promise<void>;
@@ -304,7 +360,7 @@ export interface WorkspaceActions {
     agentId: string,
     text: string,
     cwd: string | null,
-    opts?: { model?: string | null; projectId?: string | null; attachments?: string[] },
+    opts?: { model?: string | null; effort?: string | null; projectId?: string | null; attachments?: string[]; memory?: MemoryTurn },
   ): Promise<boolean>;
   /** Uploads prepared files into a composer's draft. */
   attachFiles(draft: string, files: PreparedFile[]): Promise<void>;
@@ -314,7 +370,10 @@ export interface WorkspaceActions {
   setDraftFolder(draft: string, key: string, patch: Partial<Pick<DraftFolder, "path" | "use">>): void;
   /** Opens New thread working in the folder of `key` (taken out of `draft`). */
   newThreadInFolder(draft: string, key: string, agentId: string | null): void;
-  clearDraft(draft: string): void;
+  chooseMemory(draft: string, choice: MemoryChoice): void;
+  setDraftText(draft: string, text: string): void;
+  setNewThreadCwd(cwd: string | null): void;
+  clearDraft(draft: string, sent?: { text: string; files: DraftFile[] }): void;
   loadCommands(harness: Harness, agentId: string | null): Promise<void>;
   /** Runs a slash command in the harness's terminal UI: the open thread's session, or a fresh one of `agentId`. */
   runCommand(text: string, target: { threadId: string } | { agentId: string }, scope?: string): Promise<boolean>;
@@ -330,7 +389,7 @@ export interface WorkspaceActions {
   closeElsewhere(threadId: string): Promise<boolean>;
   answerQuestion(threadId: string, questionId: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): Promise<void>;
   toggleChildren(threadId: string): void;
-  setNewThreadOpen(open: boolean): void;
+  setNewThreadOpen(open: boolean, agentId?: string): void;
   // terminals
   loadTerminals(): Promise<void>;
   /** A shell in the open thread's directory (`forThread`), or a standalone one in home. */
@@ -343,6 +402,7 @@ export interface WorkspaceActions {
   loadSukiChats(): Promise<void>;
   selectSukiChat(threadId: string | null): void;
   setSukiModel(model: string | null): void;
+  setSukiEffort(effort: string): void;
   /** Sends to the shown conversation (or starts one), with the open page as context. */
   /** `attachments` are uploaded ids (the `SUKI_DRAFT` files). */
   sendToSuki(text: string, attachments?: string[]): Promise<boolean>;
@@ -366,13 +426,17 @@ export interface WorkspaceActions {
   // tabs
   activateTab(tab: TabId): void;
   closeTab(tab: TabId): void;
+  openPreview(target?: PreviewTarget): void;
+  closePreview(): void;
+  stepPreview(delta: -1 | 1): void;
   setSidebarTab(tab: SidebarTab): void;
   setNewThreadAgent(agentId: string | null): void;
   setNewThreadModel(model: string | null): void;
+  setNewThreadEffort(effort: string | null): void;
   setNewThreadError(error: string | null): void;
   setComposerError(error: string | null): void;
   setNewThreadProject(projectId: string | null): void;
-  loadModels(harness: Harness, profile?: string | null, refresh?: boolean): Promise<void>;
+  loadModels(harness: Harness, profile?: string | null, refresh?: boolean | "probe"): Promise<void>;
   /** Re-reads the thread's context usage; `null` clears it. */
   loadContext(threadId: string | null): Promise<void>;
   createProject(path: string, name: string | null, createFolder: boolean): Promise<boolean>;
@@ -401,9 +465,28 @@ export interface WorkspaceActions {
 export type Workspace = WorkspaceState & WorkspaceActions;
 export type WorkspaceStore = StoreApi<Workspace>;
 
+export interface SpotlightPin {
+  threadId: string;
+  /** Null follows the workspace accent. */
+  color: string | null;
+}
+
+function readSpotlight(value: unknown): SpotlightPin[] {
+  const pins = new Map<string, SpotlightPin>();
+  for (const entry of Array.isArray(value) ? value : []) {
+    const id = entry?.threadId;
+    if (typeof id !== "string" || !id.trim() || pins.has(id)) continue;
+    const color = typeof entry.color === "string" && isHex(entry.color) ? entry.color : null;
+    pins.set(id, { threadId: id, color });
+  }
+  return [...pins.values()];
+}
+
 const MAX_IMPORT_LINES = 500;
+const PREF_SPOTLIGHT = "threads.spotlight";
 const PREF_HARNESS = "threads.harness";
 const PREF_SETTINGS = "ui.settings";
+const PREF_SETUP = "ui.setupComplete";
 
 /** Threads shown in an expanded Projects row; the rest are one click away in the sidebar. */
 const PROJECT_THREADS = 12;
@@ -432,17 +515,21 @@ export function initialWorkspaceState(connection: ConnectionStatus, now = Date.n
     doctor: idle(),
     servers: idle(),
     serverOps: {},
-    suki: { open: false, threadId: null, items: [], tail: [], partial: null, status: "idle", error: null, sending: false, pending: null, model: null },
+    suki: { open: false, threadId: null, items: [], tail: [], partial: null, status: "idle", error: null, sending: false, pending: null, model: null, effort: null },
     sukiChats: idle(),
     threads: { items: [], total: 0, status: "idle", error: null, loadingMore: false },
     thread: idle(),
     transcript: emptyTranscript(null),
     resume: { threadId: null, status: "idle", spec: null, error: null },
+    welcome: null,
+    importSelection: null,
     importRun: { running: false, lines: [], report: null, error: null },
     live: {},
     liveView: { threadId: null, tail: [], partial: null },
+    starting: null,
     composer: { sending: false, error: null },
     threadModels: {},
+    threadEfforts: {},
     terminals: {},
     paneTerminalId: null,
     commandCards: {},
@@ -453,19 +540,28 @@ export function initialWorkspaceState(connection: ConnectionStatus, now = Date.n
     agentEdit: { draft: null, saving: false, error: null },
     tabs: ["new"],
     activeTab: "new",
+    previews: {},
     tabTitles: {},
+    titleEdits: new Map(),
+    threadEditor: null,
     sidebarTab: "threads",
     detailsOpen: false,
     newThreadAgentId: null,
     newThreadModel: null,
+    newThreadEffort: null,
     newThreadProjectId: undefined,
     models: {},
     commands: {},
+    draftTexts: {},
+    memoryChoices: {},
+    newThreadCwd: null,
     drafts: {},
     children: {},
     expandedThreads: [],
     projectCreate: { saving: false, error: null },
     projectThreads: {},
+    savedThreads: idle(),
+    spotlight: [],
     settings: DEFAULT_SETTINGS,
     settingsPage: null,
     layoutEditing: false,
@@ -509,7 +605,7 @@ export function pageContext(state: WorkspaceState): string {
     if (!t) return `thread ${id}`;
     const agent = state.agents.data?.find((a) => a.id === t.agentId)?.name;
     const status = state.live[t.id]?.status ?? t.status;
-    return `thread "${cleanTitle(t.title)}" [${t.id}] (${[agent, t.harness, status, t.cwd].filter(Boolean).join(", ")})`;
+    return `thread "${threadTitle(t, state.titleEdits)}" [${t.id}] (${[agent, t.harness, status, t.cwd].filter(Boolean).join(", ")})`;
   }
   if (tab === "new") return "the New thread page";
   const page = tab.slice(5);
@@ -526,6 +622,34 @@ export function hasMoreThreads(list: ThreadListState): boolean {
 export function selectedProject(state: WorkspaceState): Project | null {
   const id = state.filter.projectId;
   return id ? (state.projects.data?.find((p) => p.id === id) ?? null) : null;
+}
+
+/** Suki has its own panel. Only chat agents can be used in a new thread. */
+export function isThreadAgent(agent: AgentProfile): boolean {
+  return !agent.coordinator && CHAT_HARNESSES.includes(agent.harness);
+}
+
+type AgentSelection = Pick<WorkspaceState, "agents" | "settings" | "newThreadAgentId">;
+
+export function newThreadAgent(state: AgentSelection): AgentProfile | null {
+  const agents = state.agents.data ?? [];
+  const find = (id: string | null) => id && agents.find((a) => a.id === id && isThreadAgent(a));
+  return find(state.newThreadAgentId) || find(state.settings.defaultAgentId) || agents.find(isThreadAgent) || null;
+}
+
+/** Agent profiles and preferences load independently. A change in either can
+ * switch the effective agent, invalidating a model chosen for another harness. */
+function agentSelection(state: AgentSelection, patch: Partial<AgentSelection>) {
+  const current = newThreadAgent(state);
+  const next = newThreadAgent({ ...state, ...patch });
+  if (current?.id !== next?.id || current?.harness !== next?.harness || current?.harnessProfile !== next?.harnessProfile) {
+    return { ...patch, newThreadModel: null, newThreadEffort: null };
+  }
+  return patch;
+}
+
+function hasNewDraft(state: WorkspaceState) {
+  return !!(state.draftTexts[NEW_DRAFT] || state.drafts[NEW_DRAFT]?.length || state.newThread.sending);
 }
 
 export function newThreadProject(state: WorkspaceState): Project | null {
@@ -558,7 +682,7 @@ export function summarizeImport(report: ImportReport): string {
   return parts.join(", ");
 }
 
-export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHost, "prefs" | "notify">): WorkspaceStore {
+export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHost, "prefs" | "notify" | "preview">): WorkspaceStore {
   /** Settings reopens on the page it was closed on. */
   let lastSettingsPage = "appearance/theme";
   /** Newest assistant text per thread, for notification bodies. */
@@ -576,7 +700,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
     const known =
       st.threads.items.find((t) => t.id === next.threadId) ??
       st.groups.data?.flatMap((g) => g.threads).find((t) => t.id === next.threadId);
-    const title = cleanTitle(st.tabTitles[next.threadId] ?? known?.title ?? "Thread");
+    const title = st.titleEdits.get(next.threadId) ?? st.tabTitles[next.threadId] ?? (known ? threadTitle(known, st.titleEdits) : "Thread");
     const reply = (lastReply.get(next.threadId) ?? "").replace(/\s+/g, " ").trim();
     const body =
       next.status === "failed"
@@ -593,12 +717,42 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
   // Monotonic request tokens: a response is applied only if it is still the latest of its kind.
   let threadsSeq = 0;
   let threadSeq = 0;
+  let transcriptSeq = 0;
   let resumeSeq = 0;
   let lineId = 0;
   let importFinishedSeen = false;
 
   return createStore<Workspace>()((set, get) => {
     getState = get;
+    const titles = createThreadTitles(client, get, host?.prefs);
+    const saved = createSavedThreads(client, host?.prefs);
+    let savedSeq = 0;
+    const savedChanged = (data: Thread[]) => {
+      // A broadcast takes precedence over an older list still in flight.
+      ++savedSeq;
+      set({ savedThreads: { status: "ready", data, error: null } });
+    };
+    // Pins, groups, project lists and subagents can all hold an older copy.
+    // Update their shared title without re-opening the thread or dropping drafts.
+    const renamed = (t: Thread) => {
+      const name = t.automaticTitle === undefined ? null : t.title;
+      if (get().titleEdits.get(t.id) === name) return;
+      set((s) => {
+        const titleEdits = new Map(s.titleEdits).set(t.id, name);
+        const label = threadTitle(t, titleEdits);
+        return {
+          titleEdits,
+          tabTitles: { ...s.tabTitles, [t.id]: label },
+          thread: s.thread.data?.id === t.id ? { ...s.thread, data: t } : s.thread,
+          threads: { ...s.threads, items: s.threads.items.map((row) => row.id === t.id ? t : row) },
+          savedThreads: s.savedThreads.data ? { ...s.savedThreads, data: s.savedThreads.data.map((row) => row.id === t.id ? t : row) } : s.savedThreads,
+          schedules: s.schedules.data ? { ...s.schedules, data: s.schedules.data.map((item) =>
+            item.threadId === t.id ? { ...item, threadTitle: label } : item) } : s.schedules,
+        };
+      });
+      if (get().filter.query.trim()) void get().loadThreads();
+    };
+
     /** Applies a group change's result (the full list) and refreshes the main list. */
     const groupOp = async (req: Promise<ThreadGroup[]>): Promise<string | null> => {
       try {
@@ -624,6 +778,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
     const refreshAll = () => {
       void get().loadProjects();
       void get().loadGroups();
+      void get().loadSavedThreads();
       void get().loadAgents();
       void get().loadThreads();
       void get().loadLive();
@@ -631,13 +786,16 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       void get().loadServers();
       void get().loadSchedules();
       void get().loadSukiChats();
-      if (get().section === "import" || get().doctor.status !== "idle") void get().loadDoctor();
+      if (get().section === "import" || (get().welcome && get().activeTab === "new")) void get().loadDoctor();
       const id = get().selectedThreadId;
       if (id) {
         const seq = threadSeq;
         client.request("threads.get", { threadId: id }).then(
           (data) => {
-            if (seq === threadSeq) set({ thread: { status: "ready", data, error: null } });
+            if (seq === threadSeq) set((s) => ({
+              thread: { status: "ready", data, error: null },
+              tabTitles: { ...s.tabTitles, [id]: threadTitle(data, s.titleEdits) },
+            }));
           },
           () => {},
         );
@@ -655,19 +813,45 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         return { tabs, activeTab: tab, drawerOpen: false };
       });
 
+    // The first turn may predate its on-disk transcript. Keep the stream across tab
+    // switches until the harness has published the turn, even if it first returns zero rows.
+    const firstTurns = new Map<string, LiveView>();
+    const firstTurn = (threadId: string, count: number) => {
+      const first = firstTurns.get(threadId);
+      const status = get().live[threadId]?.status;
+      const active = status === "running" || status === "needs-input";
+      if (first && (!count || (active && first.tail.length >= count))) return first;
+      firstTurns.delete(threadId);
+      return null;
+    };
+    const applyTranscript = (threadId: string, page: { items: TranscriptItem[]; total: number; offset: number }) => {
+      const first = firstTurn(threadId, page.items.length);
+      if (first) {
+        set({ transcript: { ...emptyTranscript(threadId), status: "ready" }, liveView: first });
+        return;
+      }
+      set((s) => ({
+        transcript: { ...emptyTranscript(threadId), items: page.items, start: page.offset, total: page.total, status: "ready" },
+        liveView: { threadId, tail: [], partial: s.liveView.partial },
+      }));
+    };
+
     // Re-read the open thread's newest transcript page; live items it now contains are dropped.
     const reloadTranscript = async (threadId: string) => {
       const seq = threadSeq;
+      const request = ++transcriptSeq;
       try {
         const head = await client.request("threads.transcript", { threadId, offset: 0, limit: 1 });
         const page = await client.request("threads.transcript", { threadId, ...tailRange(head.total) });
-        if (seq !== threadSeq) return;
-        set((s) => ({
-          transcript: { ...emptyTranscript(threadId), items: page.items, start: page.offset, total: page.total, status: "ready" },
-          liveView: { threadId, tail: [], partial: s.liveView.partial },
-        }));
+        if (seq !== threadSeq || request !== transcriptSeq) return;
+        applyTranscript(threadId, page);
         const t = await client.request("threads.get", { threadId });
-        if (seq === threadSeq) set({ thread: { status: "ready", data: t, error: null } });
+        if (seq === threadSeq && request === transcriptSeq) {
+          set((s) => ({
+            thread: { status: "ready", data: t, error: null },
+            tabTitles: { ...s.tabTitles, [threadId]: threadTitle(t, s.titleEdits) },
+          }));
+        }
       } catch {
         // Keep what's on screen; the next change retries.
       }
@@ -683,7 +867,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         const head = await client.request("threads.transcript", { threadId, offset: 0, limit: 1 });
         const page = await client.request("threads.transcript", { threadId, ...tailRange(head.total) });
         if (seq !== sukiSeq || get().suki.threadId !== threadId) return;
-        set((s) => ({ suki: { ...s.suki, items: page.items, tail: [], status: "ready", error: null, pending: null } }));
+        const first = firstTurn(threadId, page.items.length);
+        set((s) => ({ suki: {
+          ...s.suki, items: first ? [] : page.items, tail: first?.tail ?? [], partial: first?.partial ?? s.suki.partial,
+          status: "ready", error: null, pending: null,
+        } }));
       } catch (err) {
         if (seq === sukiSeq && !quiet) set((s) => ({ suki: { ...s.suki, status: "error", error: errorMessage(err) } }));
       }
@@ -700,20 +888,25 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       }
     };
 
-    const scheduleListRefresh = () => {
+    let refreshSaved = false;
+    const scheduleListRefresh = (threadId: string) => {
+      if (get().savedThreads.data?.some((t) => t.id === threadId)) refreshSaved = true;
       if (listTimer) return;
       listTimer = setTimeout(() => {
         listTimer = null;
         void get().loadThreads();
         void get().loadProjects();
         void get().loadGroups();
+        if (refreshSaved) {
+          refreshSaved = false;
+          void get().loadSavedThreads();
+        }
       }, 1500);
     };
 
-    const afterImport = (report: ImportReport) => {
-      set((s) => ({ importRun: { ...s.importRun, report } }));
-      refreshAll();
-    };
+    // Session refreshes also broadcast import events. Keep the user's explicit import
+    // report separate so a chat finishing cannot replace it with a background scan.
+    const afterImport = () => refreshAll();
 
     return {
       ...initialWorkspaceState(client.status),
@@ -721,10 +914,21 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       start() {
         const offs: Array<() => void> = [];
         let wasReady = false;
+        let alive = true;
         const onStatus = (connection: ConnectionStatus) => {
           set({ connection });
           const ready = connection.state === "ready";
-          if (ready && !wasReady) refreshAll();
+          if (ready && !wasReady) {
+            set({ titleEdits: new Map() });
+            refreshAll();
+            void titles.sync(() => alive && get().connection === connection, (names) => {
+              set((s) => ({
+                titleEdits: new Map([...s.titleEdits, ...names]),
+                tabTitles: { ...s.tabTitles, ...Object.fromEntries(names) },
+              }));
+              if (get().filter.query.trim()) void get().loadThreads();
+            }).catch(() => {});
+          }
           wasReady = ready;
         };
         offs.push(client.onStateChange(onStatus));
@@ -732,6 +936,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
         offs.push(
           client.on("import.progress", (p) => {
+            if (!get().importRun.running) return;
             set((s) => ({
               importRun: {
                 ...s.importRun,
@@ -739,14 +944,35 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
               },
             }));
           }),
-          client.on("import.finished", (report) => {
+          client.on("import.finished", () => {
             importFinishedSeen = true;
-            afterImport(report);
+            afterImport();
           }),
           client.on("thread.event", (ev) => {
+            const starting = get().starting;
+            const pending = get().suki.pending;
+            if (ev.type === "starting") {
+              if (pending?.startId === ev.startId) set((s) => ({ suki: { ...s.suki, pending: { ...pending, threadId: ev.threadId } } }));
+              if (starting?.startId === ev.startId) set({ starting: { ...starting, threadId: ev.threadId } });
+              return;
+            }
+            if (ev.type === "item" || ev.type === "partial") {
+              if (pending?.threadId === ev.threadId) set((s) => ({ suki: { ...s.suki, pending: { ...pending, ...streamUpdate(pending, ev) } } }));
+              if (starting?.threadId === ev.threadId) set({ starting: { ...starting, ...streamUpdate(starting, ev) } });
+              const first = firstTurns.get(ev.threadId);
+              if (first) firstTurns.set(ev.threadId, streamUpdate(first, ev));
+              if (get().suki.threadId === ev.threadId) {
+                const { tail, partial } = firstTurns.get(ev.threadId) ?? streamUpdate(get().suki, ev);
+                set((s) => ({ suki: { ...s.suki, tail, partial } }));
+              }
+              if (get().selectedThreadId === ev.threadId) {
+                set({ liveView: firstTurns.get(ev.threadId) ?? streamUpdate(get().liveView, ev) });
+              }
+            }
             switch (ev.type) {
               case "state": {
                 const live = ev.live;
+                if (live.threadId.startsWith("pending:")) return;
                 const before = get().live[live.threadId];
                 notifyTurn(before, live);
                 if (live.threadId === get().context.threadId && before?.status !== live.status) void get().loadContext(live.threadId);
@@ -763,28 +989,15 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
                 break;
               }
               case "item":
-                if (ev.item.kind === "assistant" && ev.item.text.trim()) lastReply.set(ev.threadId, ev.item.text);
-                if (ev.threadId === get().suki.threadId) {
-                  set((s) => ({ suki: { ...s.suki, tail: [...s.suki.tail, ev.item], partial: null } }));
-                }
-                if (ev.threadId === get().selectedThreadId) {
-                  set((s) => ({ liveView: { ...s.liveView, tail: [...s.liveView.tail, ev.item], partial: null } }));
-                }
-                break;
-              case "partial":
-                if (ev.threadId === get().suki.threadId) {
-                  set((s) => ({ suki: { ...s.suki, partial: ev.text ? { kind: ev.kind, text: ev.text } : null } }));
-                }
-                if (ev.threadId === get().selectedThreadId) {
-                  set((s) => ({ liveView: { ...s.liveView, partial: ev.text ? { kind: ev.kind, text: ev.text } : null } }));
-                }
+                if (!ev.threadId.startsWith("pending:") && ev.item.kind === "assistant" && ev.item.text.trim()) lastReply.set(ev.threadId, ev.item.text);
                 break;
               case "transcriptChanged":
                 if (ev.threadId === get().selectedThreadId) void reloadTranscript(ev.threadId);
+                else if (ev.threadId !== get().suki.threadId && get().live[ev.threadId]?.status !== "running") firstTurns.delete(ev.threadId);
                 if (ev.threadId === get().suki.threadId) void loadSuki(ev.threadId, true);
                 if (get().sukiChats.status !== "idle" && get().sukiChats.data?.some((t) => t.id === ev.threadId)) void get().loadSukiChats();
                 if (ev.threadId === get().context.threadId) void get().loadContext(ev.threadId);
-                scheduleListRefresh();
+                scheduleListRefresh(ev.threadId);
                 break;
             }
           }),
@@ -800,6 +1013,8 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           client.on("schedules.changed", (data) => {
             set({ schedules: { status: "ready", data, error: null } });
           }),
+          client.on("thread.renamed", renamed),
+          client.on("threads.savedChanged", savedChanged),
           client.on("groups.changed", (data) => {
             set({ groups: { status: "ready", data, error: null } });
             void get().loadThreads();
@@ -811,15 +1026,27 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         offs.push(() => {
           if (listTimer) clearTimeout(listTimer);
           listTimer = null;
+          refreshSaved = false;
         });
 
-        let alive = true;
         offs.push(() => {
           alive = false;
         });
+        const showWelcome = (done: unknown) => {
+          if (alive && get().welcome === null) set({ welcome: done !== true && get().activeTab === "new" });
+        };
+        if (host) host.prefs.get(PREF_SETUP).then(showWelcome, () => showWelcome(false));
+        else showWelcome(true);
         host?.prefs.get(PREF_SETTINGS).then(
           (v) => {
-            if (alive && v !== undefined) set({ settings: normalizeSettings(v) });
+            if (alive && v !== undefined) set((s) => agentSelection(s, { settings: normalizeSettings(v) }));
+          },
+          () => {},
+        );
+        const initialPins = get().spotlight;
+        host?.prefs.get(PREF_SPOTLIGHT).then(
+          (v) => {
+            if (alive && v !== undefined && get().spotlight === initialPins) set({ spotlight: readSpotlight(v) });
           },
           () => {},
         );
@@ -926,6 +1153,63 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         return groupOp(client.request("groups.remove", { threadId }));
       },
 
+      setThreadEditor(threadEditor) { set({ threadEditor }); },
+      async loadSavedThreads() {
+        const seq = ++savedSeq;
+        set((s) => ({ savedThreads: loading(s.savedThreads) }));
+        try {
+          const data = await saved.list();
+          if (seq === savedSeq) savedChanged(data);
+        } catch (err) {
+          if (seq === savedSeq) set((s) => ({ savedThreads: { ...s.savedThreads, status: "error", error: errorMessage(err) } }));
+        }
+      },
+
+      async setThreadSaved(thread, value) {
+        const seq = ++savedSeq;
+        try {
+          const data = await saved.change(thread, value, get().savedThreads.data ?? []);
+          if (seq === savedSeq) savedChanged(data);
+          return null;
+        } catch (err) {
+          if (seq === savedSeq && get().savedThreads.status === "loading") void get().loadSavedThreads();
+          return errorMessage(err);
+        }
+      },
+
+      async renameThread(thread, title) {
+        const name = title?.trim() ?? null;
+        if (name !== null && (!name || [...name].length > 200 || /\p{Cc}/u.test(name))) {
+          return "Use a single line of 1–200 characters for the thread title.";
+        }
+        try {
+          renamed(await titles.save(thread, name));
+          return null;
+        } catch (err) {
+          return errorMessage(err);
+        }
+      },
+
+      listThreads: titles.list,
+
+      setSpotlight(threadId, pinned, color) {
+        const pins = get().spotlight;
+        const existing = pins.find((p) => p.threadId === threadId);
+        if (!threadId.trim() || (color != null && !isHex(color))) return;
+        let spotlight: SpotlightPin[];
+        if (!pinned) {
+          if (!existing) return;
+          spotlight = pins.filter((p) => p !== existing);
+        } else if (existing) {
+          if (color === undefined || existing.color === color) return;
+          spotlight = pins.map((p) => p === existing ? { threadId, color } : p);
+        } else {
+          spotlight = [{ threadId, color: color ?? null }, ...pins];
+        }
+        set({ spotlight });
+        host?.prefs.set(PREF_SPOTLIGHT, spotlight).catch(() => {});
+      },
+
       toggleGroup(groupId) {
         const open = get().settings.expandedGroups;
         get().updateSettings({ expandedGroups: open.includes(groupId) ? open.filter((g) => g !== groupId) : [...open, groupId] });
@@ -956,7 +1240,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         set((s) => ({ agents: loading(s.agents) }));
         try {
           const data = await client.request("agents.list");
-          set({ agents: { status: "ready", data, error: null } });
+          set((s) => {
+            const agents: Resource<AgentProfile[]> = { status: "ready", data, error: null };
+            const keep = data.some((a) => a.id === s.newThreadAgentId && isThreadAgent(a));
+            return agentSelection(s, { agents, newThreadAgentId: keep ? s.newThreadAgentId : null });
+          });
         } catch (err) {
           set((s) => ({ agents: { ...s.agents, status: "error", error: errorMessage(err) } }));
         }
@@ -969,12 +1257,13 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         // First open: continue the latest conversation if it's from the last 72 hours.
         if (!sukiOpened) {
           sukiOpened = true;
+          const seq = sukiSeq;
           void get()
             .loadSukiChats()
             .then(() => {
               const s = get();
               const latest = s.sukiChats.data?.[0];
-              if (!s.suki.threadId && !s.suki.pending && latest && Date.now() - latest.updatedAt < 72 * 3_600_000) s.selectSukiChat(latest.id);
+              if (seq === sukiSeq && !s.suki.threadId && !s.suki.pending && !s.draftTexts[SUKI_DRAFT] && !s.drafts[SUKI_DRAFT]?.length && latest && Date.now() - latest.updatedAt < 72 * 3_600_000) s.selectSukiChat(latest.id);
             });
         }
       },
@@ -991,12 +1280,16 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
       selectSukiChat(threadId) {
         sukiSeq++;
-        set((s) => ({ suki: { ...s.suki, threadId, items: [], tail: [], partial: null, status: threadId ? "loading" : "idle", error: null, pending: null, model: null } }));
+        set((s) => ({ suki: { ...s.suki, threadId, items: [], tail: [], partial: null, status: threadId ? "loading" : "idle", error: null, pending: null, model: null, effort: null } }));
         if (threadId) void loadSuki(threadId);
       },
 
       setSukiModel(model) {
-        set((s) => ({ suki: { ...s.suki, model } }));
+        set((s) => ({ suki: { ...s.suki, model, effort: model === s.suki.model ? s.suki.effort : null } }));
+      },
+
+      setSukiEffort(effort) {
+        set((s) => ({ suki: { ...s.suki, effort } }));
       },
 
       async sendToSuki(text, attachments = []) {
@@ -1011,16 +1304,28 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         }
         const context = pageContext(st);
         const threadId = st.suki.threadId;
-        set((s) => ({ suki: { ...s.suki, sending: true, error: null, pending: threadId ? null : body } }));
+        const picks = {
+          ...(st.suki.model ? { model: st.suki.model } : {}),
+          ...(st.suki.effort ? { effort: st.suki.effort } : {}),
+        };
+        const pending = threadId ? null : beginTurn(body || "Attached files");
+        set((s) => ({ suki: { ...s.suki, sending: true, error: null, pending } }));
         try {
-          if (threadId) {
-            await client.request("threads.send", { threadId, text: body, context, ...files, ...(st.suki.model ? { model: st.suki.model } : {}) });
+          if (!pending && threadId) {
+            await client.request("threads.send", { threadId, text: body, context, ...files, ...picks });
             set((s) => ({ suki: { ...s.suki, sending: false } }));
-          } else {
-            const t = await client.request("threads.start", { agentId: agent.id, text: body, context, ...files, ...(st.suki.model ? { model: st.suki.model } : {}) });
-            sukiSeq++;
-            set((s) => ({ suki: { ...s.suki, threadId: t.id, sending: false } }));
-            void loadSuki(t.id, true);
+          } else if (pending) {
+            const t = await client.request("threads.start", {
+              startId: pending.startId, agentId: agent.id, text: body, context, ...files, ...picks,
+            }, { timeoutMs: 200_000 });
+            const view = get().suki.pending;
+            if (view) {
+              firstTurns.set(t.id, { ...view, threadId: t.id });
+              set((s) => ({ suki: { ...s.suki, threadId: t.id, tail: view.tail, partial: view.partial, pending: null, sending: false } }));
+              void loadSuki(t.id, true);
+            } else {
+              set((s) => ({ suki: { ...s.suki, sending: false } }));
+            }
             void get().loadSukiChats();
           }
           return true;
@@ -1137,6 +1442,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       },
 
       async loadDoctor() {
+        if (get().doctor.status === "loading") return;
         set((s) => ({ doctor: loading(s.doctor) }));
         try {
           const data = await client.request("doctor");
@@ -1247,24 +1553,49 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         const chip = get().drafts[draft]?.find((d) => d.key === key);
         if (!chip?.folder) return;
         get().removeDraftFile(draft, key);
+        // Resolve the agent before adding the new folder to the draft.
+        get().setNewThreadOpen(true, get().settings.defaultAgentId ? undefined : agentId ?? undefined);
         set((s) => {
           const others = (s.drafts[NEW_DRAFT] ?? []).map((d) => (d.folder?.use === "workdir" ? { ...d, folder: { ...d.folder, use: "context" as const } } : d));
           return { drafts: { ...s.drafts, [NEW_DRAFT]: [...others, { ...chip, folder: { ...chip.folder!, use: "workdir" } }] } };
         });
-        if (agentId) get().setNewThreadAgent(agentId);
-        get().setNewThreadOpen(true);
       },
 
       removeDraftFile(draft, key) {
         set((s) => ({ drafts: { ...s.drafts, [draft]: (s.drafts[draft] ?? []).filter((d) => d.key !== key) } }));
       },
 
-      clearDraft(draft) {
-        if (!get().drafts[draft]?.length) return;
+      chooseMemory(draft, choice) {
+        set((s) => ({ memoryChoices: { ...s.memoryChoices, [draft]: { ...s.memoryChoices[draft], ...choice } } }));
+      },
+
+      setDraftText(draft, text) {
         set((s) => {
-          const next = { ...s.drafts };
-          delete next[draft];
-          return { drafts: next };
+          const draftTexts = { ...s.draftTexts };
+          if (text) draftTexts[draft] = text;
+          else delete draftTexts[draft];
+          const memoryChoices = { ...s.memoryChoices };
+          if (!text) delete memoryChoices[draft];
+          return { draftTexts, memoryChoices };
+        });
+      },
+
+      setNewThreadCwd(newThreadCwd) {
+        set({ newThreadCwd });
+      },
+
+      clearDraft(draft, sent) {
+        // An acknowledgement can arrive after navigation, a new edit, or another drop.
+        set((s) => {
+          const draftTexts = { ...s.draftTexts };
+          const drafts = { ...s.drafts };
+          if (!sent || draftTexts[draft] === sent.text) delete draftTexts[draft];
+          const remaining = sent && drafts[draft]?.filter((f) => !sent.files.includes(f));
+          if (remaining?.length) drafts[draft] = remaining;
+          else delete drafts[draft];
+          const memoryChoices = { ...s.memoryChoices };
+          if (!draftTexts[draft]) delete memoryChoices[draft];
+          return { drafts, draftTexts, memoryChoices };
         });
       },
 
@@ -1296,7 +1627,9 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           set((s) => ({
             terminals: { ...s.terminals, [info.id]: info },
             commandCards: { ...s.commandCards, [where]: info.id },
-            ...(forThread ? { composer: { sending: false, error: null } } : { newThread: { ...s.newThread, error: null } }),
+            ...(where === "suki"
+              ? { suki: { ...s.suki, error: null } }
+              : forThread ? { composer: { sending: false, error: null } } : { newThread: { ...s.newThread, error: null } }),
           }));
           return true;
         } catch (err) {
@@ -1325,7 +1658,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         set({ models: {} });
         for (const key of stale) {
           const [harness, profile] = key.split(":");
-          void get().loadModels(harness as Harness, profile || null);
+          void get().loadModels(harness as Harness, profile || null, "probe");
         }
       },
 
@@ -1400,7 +1733,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         const seq = ++threadsSeq;
         set((s) => ({ threads: { ...s.threads, status: "loading", error: null, loadingMore: false } }));
         try {
-          const page = await client.request("threads.list", threadListParams(get().filter, 0));
+          const page = await titles.list(threadListParams(get().filter, 0));
           if (seq !== threadsSeq) return;
           set({ threads: { items: page.items, total: page.total, status: "ready", error: null, loadingMore: false } });
           for (const id of get().expandedThreads) void loadChildren(id);
@@ -1416,7 +1749,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         const seq = threadsSeq;
         set({ threads: { ...list, loadingMore: true } });
         try {
-          const page = await client.request("threads.list", threadListParams(get().filter, list.items.length));
+          const page = await titles.list(threadListParams(get().filter, list.items.length));
           if (seq !== threadsSeq) return;
           set((s) => ({
             threads: { ...s.threads, items: appendUnique(s.threads.items, page.items), total: page.total, loadingMore: false },
@@ -1427,26 +1760,28 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         }
       },
 
-      async openThread(threadId) {
+      async openThread(threadId, anchor) {
         const seq = ++threadSeq;
-        const cached = get().threads.items.find((t) => t.id === threadId) ?? null;
+        const request = ++transcriptSeq;
+        const cached = get().threads.items.find((t) => t.id === threadId)
+          ?? get().savedThreads.data?.find((t) => t.id === threadId) ?? null;
         showTab(`t:${threadId}`);
-        if (cached) set((s) => ({ tabTitles: { ...s.tabTitles, [threadId]: cached.title } }));
+        if (cached) set((s) => ({ tabTitles: { ...s.tabTitles, [threadId]: threadTitle(cached, s.titleEdits) } }));
         set({
           section: "threads",
           selectedThreadId: threadId,
           thread: { status: cached ? "ready" : "loading", data: cached, error: null },
           transcript: emptyTranscript(threadId),
           resume: { threadId, status: "idle", spec: null, error: null },
-          liveView: { threadId, tail: [], partial: null },
+          liveView: firstTurns.get(threadId) ?? { threadId, tail: [], partial: null },
           composer: { sending: false, error: null },
           paneTerminalId: liveFor(get(), threadId)?.terminalId ?? null,
-          newThread: { open: false, sending: false, error: null },
+          newThread: { ...get().newThread, open: false },
         });
 
         client.request("threads.get", { threadId }).then(
           (data) => {
-            set((s) => ({ tabTitles: { ...s.tabTitles, [threadId]: data.title } }));
+            set((s) => ({ tabTitles: { ...s.tabTitles, [threadId]: threadTitle(data, s.titleEdits) } }));
             if (seq === threadSeq) set({ thread: { status: "ready", data, error: null } });
           },
           (err: unknown) => {
@@ -1455,16 +1790,18 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         );
 
         try {
-          let page = await client.request("threads.transcript", { threadId, offset: 0, limit: TRANSCRIPT_PAGE_SIZE });
-          if (page.total > page.items.length) {
+          let page = await client.request("threads.transcript", { threadId, offset: 0, limit: TRANSCRIPT_PAGE_SIZE, ...(anchor ? { anchor } : {}) });
+          if (!anchor && page.total > page.items.length) {
             page = await client.request("threads.transcript", { threadId, ...tailRange(page.total) });
           }
-          if (seq !== threadSeq) return;
-          set({
-            transcript: { ...emptyTranscript(threadId), items: page.items, start: page.offset, total: page.total, status: "ready" },
-          });
+          if (seq !== threadSeq || (request !== transcriptSeq && get().transcript.status === "ready")) return;
+          const item = page.items[0];
+          const instruction = anchor && item?.kind === "user" && item.text.split("\n\n[Attached: ")[0]?.trim() === anchor.text
+            ? page.offset : undefined;
+          if (firstTurns.has(threadId)) applyTranscript(threadId, page);
+          else set({ transcript: { ...emptyTranscript(threadId), items: page.items, start: page.offset, total: page.total, status: "ready", instruction } });
         } catch (err) {
-          if (seq !== threadSeq) return;
+          if (seq !== threadSeq || get().transcript.status === "ready") return;
           set((s) => ({ transcript: { ...s.transcript, status: "error", error: errorMessage(err) } }));
         }
       },
@@ -1516,14 +1853,30 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         }
       },
 
-      async runImport() {
-        if (get().importRun.running) return;
+      setWelcome(open) {
+        set({ welcome: open });
+        if (open) {
+          get().setSukiOpen(false);
+          set({ section: "threads" });
+          showTab("new");
+        } else {
+          host?.prefs.set(PREF_SETUP, true).catch(() => {});
+        }
+      },
+
+      setImportSelection(importSelection) {
+        set({ importSelection });
+      },
+
+      async runImport(sources) {
+        // The daemon treats [] as "all". Never turn an empty selection into an import.
+        if (get().importRun.running || sources?.length === 0) return;
         importFinishedSeen = false;
         set({ importRun: { running: true, lines: [], report: null, error: null } });
         try {
-          const report = await client.request("import.run", { sources: [] });
+          const report = await client.request("import.run", { sources: sources ?? [] });
           set((s) => ({ importRun: { ...s.importRun, running: false, report } }));
-          if (!importFinishedSeen) afterImport(report);
+          if (!importFinishedSeen) afterImport();
           host?.notify("EMP import finished", summarizeImport(report));
         } catch (err) {
           set((s) => ({ importRun: { ...s.importRun, running: false, error: errorMessage(err) } }));
@@ -1543,31 +1896,42 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         }
       },
 
-      async send(text, mode = "prompt", force = false, attachments = []) {
-        const threadId = get().selectedThreadId;
+      async send(text, mode = "prompt", force = false, attachments = [], threadId = get().selectedThreadId, memory) {
         if (!threadId || (!text.trim() && attachments.length === 0)) return false;
-        set({ composer: { sending: true, error: null } });
+        if (get().selectedThreadId === threadId) set({ composer: { sending: true, error: null } });
         const model = get().threadModels[threadId];
+        const effort = get().threadEfforts[threadId];
         try {
           const live = await client.request("threads.send", {
+            ...(memory ? { memory } : {}),
             threadId,
             text,
             mode,
             ...(model ? { model } : {}),
+            ...(effort ? { effort } : {}),
             ...(force ? { force } : {}),
             ...(attachments.length ? { attachments } : {}),
           });
-          set((s) => ({ composer: { sending: false, error: null }, live: { ...s.live, [threadId]: live } }));
+          set((s) => ({ composer: s.selectedThreadId === threadId ? { sending: false, error: null } : s.composer, live: { ...s.live, [threadId]: live } }));
           return true;
         } catch (err) {
-          set({ composer: { sending: false, error: errorMessage(err) } });
+          if (get().selectedThreadId === threadId) set({ composer: { sending: false, error: errorMessage(err) } });
           void get().loadHolders(threadId);
           return false;
         }
       },
 
       setThreadModel(threadId, model) {
-        set((s) => ({ threadModels: { ...s.threadModels, [threadId]: model } }));
+        set((s) => ({
+          threadModels: { ...s.threadModels, [threadId]: model },
+          threadEfforts: (s.threadModels[threadId] ?? s.thread.data?.model) === model
+            ? s.threadEfforts
+            : { ...s.threadEfforts, [threadId]: undefined },
+        }));
+      },
+
+      setThreadEffort(threadId, effort) {
+        set((s) => ({ threadEfforts: { ...s.threadEfforts, [threadId]: effort } }));
       },
 
       async interrupt() {
@@ -1603,25 +1967,58 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         }
       },
 
-      setNewThreadOpen(open) {
-        set({ newThread: { open, sending: false, error: null }, section: "threads" });
+      setNewThreadOpen(open, agentId) {
+        // An agent's own "New thread" button is an explicit override. A generic
+        // launch follows Settings, unless we're returning to an unsent draft.
+        if (open && (agentId || !hasNewDraft(get()))) get().setNewThreadAgent(agentId ?? null);
+        if (open && get().welcome) get().setWelcome(false);
+        set({ newThread: { ...get().newThread, open }, section: "threads" });
         if (open) showTab("new");
         if (open && get().agents.status === "idle") void get().loadAgents();
       },
 
       activateTab(tab) {
-        if (tab === "new") get().setNewThreadOpen(true);
+        if (tab === "new" && get().welcome) get().setWelcome(true);
+        else if (tab === "new") get().setNewThreadOpen(true, get().newThreadAgentId ?? undefined);
         else if (tab.startsWith("t:")) void get().openThread(tab.slice(2));
         else get().showSection(tab.slice(5) as Section);
       },
 
+      openPreview(target) {
+        if (!host?.preview) return;
+        set((s) => ({
+          drawerOpen: false, suki: { ...s.suki, open: false },
+          previews: { ...s.previews, [s.activeTab]: visit(s.previews[s.activeTab], target) },
+        }));
+      },
+
+      closePreview() {
+        const previews = { ...get().previews };
+        delete previews[get().activeTab];
+        set({ previews, drawerOpen: false });
+      },
+
+      stepPreview(delta) {
+        const { previews, activeTab } = get();
+        const page = previews[activeTab];
+        if (!page || !page.entries[page.index + delta]) return;
+        set({ previews: { ...previews, [activeTab]: { ...page, index: page.index + delta } } });
+      },
+
       closeTab(tab) {
+        if (tab === "new" && get().welcome) get().setWelcome(false);
         const s = get();
         const idx = s.tabs.indexOf(tab);
         if (idx < 0) return;
+        const previews = { ...s.previews };
+        delete previews[tab];
         const tabs = s.tabs.filter((t) => t !== tab);
-        if (tabs.length === 0) tabs.push("new");
-        set({ tabs });
+        if (tabs.length === 0) {
+          set({ tabs: ["new"], previews });
+          get().setNewThreadOpen(true);
+          return;
+        }
+        set({ tabs, previews });
         if (s.activeTab === tab) get().activateTab(tabs[Math.max(0, idx - 1)]!);
       },
 
@@ -1632,7 +2029,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
       setNewThreadAgent(newThreadAgentId) {
         // A model picked for one agent rarely fits another harness.
-        if (newThreadAgentId !== get().newThreadAgentId) set({ newThreadAgentId, newThreadModel: null });
+        if (newThreadAgentId !== get().newThreadAgentId) set({ newThreadAgentId, newThreadModel: null, newThreadEffort: null });
       },
 
       setComposerError(error) {
@@ -1644,7 +2041,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       },
 
       setNewThreadModel(newThreadModel) {
-        set({ newThreadModel });
+        if (newThreadModel !== get().newThreadModel) set({ newThreadModel, newThreadEffort: null });
+      },
+
+      setNewThreadEffort(newThreadEffort) {
+        set({ newThreadEffort });
       },
 
       setNewThreadProject(newThreadProjectId) {
@@ -1657,7 +2058,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
         if (prev && (prev.status === "loading" || (prev.status === "ready" && !refresh))) return;
         set((s) => ({ models: { ...s.models, [key]: { status: "loading", data: prev?.data ?? null, error: null } } }));
         try {
-          const data = (await client.request("models.list", { harness, ...(profile ? { profile } : {}) }))
+          const data = (await client.request("models.list", { harness, ...(profile ? { profile } : {}), ...(refresh === "probe" ? { refresh: true } : {}) }))
             .filter((m) => !isCopilotModel(m.id, m.group));
           set((s) => ({ models: { ...s.models, [key]: { status: "ready", data, error: null } } }));
         } catch (err) {
@@ -1712,8 +2113,12 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
       updateSettings(patch, opts = {}) {
         const settings = normalizeSettings({ ...get().settings, ...patch });
-        set({ settings });
-        if (patch.defaultAgentId) get().setNewThreadAgent(patch.defaultAgentId);
+        if (patch.defaultAgentId === undefined) set({ settings });
+        else set((s) => agentSelection(s, {
+          settings,
+          // Changing a preference shouldn't redirect a message already being written.
+          newThreadAgentId: hasNewDraft(s) ? newThreadAgent(s)?.id ?? null : null,
+        }));
         if (opts.persist !== false) host?.prefs.set(PREF_SETTINGS, settings).catch(() => {});
       },
 
@@ -1780,30 +2185,55 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       },
 
       async startThread(agentId, text, cwd, opts = {}) {
-        if (!text.trim() && !opts.attachments?.length) return false;
-        set({ newThread: { open: true, sending: true, error: null } });
+        if (get().starting || (!text.trim() && !opts.attachments?.length)) return false;
+        const agent = get().agents.data?.find((a) => a.id === agentId)?.name ?? "agent";
+        const files = get().drafts[NEW_DRAFT]?.filter((f) => f.id && opts.attachments?.includes(f.id)) ?? [];
+        const echo = [text, ...files.map((f) => `[Attached: ${f.name}]`)].filter(Boolean).join("\n");
+        const view = beginTurn(echo);
+        set({
+          starting: { ...view, agent },
+          newThread: { open: true, sending: true, error: null },
+        });
         try {
           const projectId = opts.projectId === undefined ? get().filter.projectId : opts.projectId;
+          const handoff = get().memoryChoices[NEW_DRAFT]?.handoff;
           const thread = await client.request("threads.start", {
+            startId: view.startId,
+            ...(handoff ? { handoff } : {}),
+            ...(opts.memory ? { memory: opts.memory } : {}),
             agentId,
             text,
             ...(cwd ? { cwd } : {}),
             ...(projectId ? { projectId } : {}),
             ...(opts.model ? { model: opts.model } : {}),
+            ...(opts.effort ? { effort: opts.effort } : {}),
             ...(opts.attachments?.length ? { attachments: opts.attachments } : {}),
-          });
-          // The New thread tab becomes the thread's tab.
+          }, { timeoutMs: 200_000 });
+          const { tail, partial, awaitingEcho } = get().starting!;
+          firstTurns.set(thread.id, { threadId: thread.id, tail, partial, awaitingEcho });
+          const follow = get().activeTab === "new";
+          const previews = { ...get().previews };
+          if (previews.new) {
+            previews[`t:${thread.id}`] = previews.new;
+            delete previews.new;
+          }
           set((s) => ({
+            starting: null,
+            previews,
+            activeTab: follow ? `t:${thread.id}` : s.activeTab,
             newThread: { open: false, sending: false, error: null },
-            tabs: s.tabs.map((t) => (t === "new" ? (`t:${thread.id}` as TabId) : t)),
-            tabTitles: { ...s.tabTitles, [thread.id]: thread.title },
+            tabs: [...new Set(s.tabs.map((t) => (t === "new" ? (`t:${thread.id}` as TabId) : t)))],
+            tabTitles: { ...s.tabTitles, [thread.id]: threadTitle(thread, s.titleEdits) },
           }));
           void get().loadThreads();
           void get().loadProjects();
-          await get().openThread(thread.id);
+          if (follow) {
+            void get().openThread(thread.id);
+            set({ thread: { status: "ready", data: thread, error: null } });
+          }
           return true;
         } catch (err) {
-          set({ newThread: { open: true, sending: false, error: errorMessage(err) } });
+          set({ starting: null, newThread: { open: true, sending: false, error: errorMessage(err) } });
           return false;
         }
       },
@@ -1972,6 +2402,7 @@ export interface DraftFile {
   id: string | null;
   error: string | null;
 }
+
 
 let draftSeq = 0;
 /** The New thread composer's draft key. */

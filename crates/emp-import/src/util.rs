@@ -226,9 +226,19 @@ fn trim_ascii(b: &[u8]) -> &[u8] {
     &b[start..end]
 }
 
+/// Native harnesses can index an entire first message as a title or preview. Keep
+/// generated context out of EMP's index even if a harness flattened or clipped the text.
+pub const REFERENCE_START: &str = "\n\n<emp-reference>\nEMP supplied context v1\n";
+pub const REFERENCE_END: &str = "\n</emp-reference>";
+
+pub fn title_without_reference(text: &str) -> &str {
+    let body = text.split_once("\n\n<emp-reference>").map_or(text, |(head, _)| head);
+    body.split_once(" <emp-reference> EMP supplied context v1").map_or(body, |(head, _)| head)
+}
+
 /// One-line title from free text: first non-empty line, whitespace-collapsed, ≤ 80 chars.
 pub fn title_from(text: &str) -> Option<String> {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+    let line = title_without_reference(text).lines().map(str::trim).find(|l| !l.is_empty())?;
     let collapsed: String = line.split_whitespace().collect::<Vec<_>>().join(" ");
     Some(truncate(&collapsed, 80))
 }
@@ -411,6 +421,16 @@ mod tests {
         assert_eq!(project_root_for("/var/folders/zz/q"), "/private/var/folders");
         assert_eq!(project_root_for("/tmp/emp-test"), "/private/tmp");
         assert!(!is_temp_dir("/Users/me/tmp/project"));
+    }
+
+    #[test]
+    fn references_are_never_part_of_the_title() {
+        let user = "Review my work";
+        let decorated = format!("{user}{REFERENCE_START}project facts{REFERENCE_END}");
+        assert_eq!(title_without_reference(&decorated), user);
+        assert_eq!(title_without_reference(&format!("{user}\n\n<emp-reference>\nEMP…")), user);
+        assert_eq!(title_from(&decorated.split_whitespace().collect::<Vec<_>>().join(" ")).as_deref(), Some(user));
+        assert_eq!(title_without_reference("literal <emp-reference> example"), "literal <emp-reference> example");
     }
 
     #[test]

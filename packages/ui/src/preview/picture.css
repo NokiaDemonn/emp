@@ -1,0 +1,125 @@
+/* The dialog's top layer keeps the chat's width, scroll and draft untouched.
+   Only the picture casts a shadow. The caption and tools hug its edges. */
+.emp-root .emp-picture {
+  position: relative;
+  inset: auto;
+  height: 100%;
+  max-height: 100%;
+  padding: 0;
+  border: none;
+  margin: 0;
+  align-items: center;
+  justify-content: center;
+  background: var(--emp-color-background);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.emp-root .emp-picture:not([open]) { display: none; }
+.emp-root .emp-picture[data-floating] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  background: color-mix(in srgb, var(--emp-color-background) 70%, transparent);
+}
+.emp-root .emp-picture::backdrop { background: transparent; }
+/* WebKit can leave a dialog's backdrop unfiltered. Soften the workspace
+   behind the native top layer, keeping the picture and controls crisp. */
+.emp-root:has(.emp-picture[data-floating][open]) > :is(.emp-window-rail, .emp-window-surface, .emp-main, .emp-sidebar, .emp-statusbar) {
+  filter: blur(var(--emp-spacing-2));
+}
+.emp-root .emp-picture__bounds {
+  position: absolute;
+  inset: calc(var(--emp-spacing-7) + var(--emp-spacing-3)) var(--emp-spacing-3);
+  pointer-events: none;
+}
+.emp-root .emp-picture[data-floating] .emp-picture__bounds { inset-inline: var(--emp-spacing-6); }
+.emp-root .emp-picture__content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  align-items: center;
+  gap: var(--emp-spacing-2);
+  min-width: min(var(--emp-layout-list), 100%);
+  max-width: 100%;
+}
+.emp-root .emp-picture .emp-preview__bar {
+  width: 100%;
+  padding-block: 0;
+  border-bottom: 0;
+}
+.emp-root .emp-picture .emp-preview__name {
+  width: 100%;
+  display: block;
+  color: var(--emp-color-text);
+  font-weight: var(--emp-type-weight-medium);
+  font-size: var(--emp-type-size-md);
+}
+.emp-root .emp-picture .emp-preview__name:hover { color: var(--emp-color-accent); }
+.emp-root .emp-picture .emp-preview__empty,
+.emp-root .emp-picture .emp-preview__still,
+.emp-root .emp-picture .emp-preview__photo { background: transparent; }
+.emp-root .emp-picture__loading { color: var(--emp-color-muted); }
+.emp-root .emp-picture__stage { position: relative; width: 100%; min-height: 0; }
+.emp-root .emp-picture__viewport {
+  margin: auto;
+  max-width: 100%;
+  overflow: auto;
+  overscroll-behavior: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  scrollbar-width: none;
+  border-radius: var(--emp-radius-large);
+  filter: drop-shadow(0 var(--emp-spacing-2) var(--emp-spacing-4) var(--emp-color-line));
+  cursor: zoom-in;
+}
+.emp-root[data-tone="dark"] .emp-picture__viewport {
+  filter: drop-shadow(0 var(--emp-spacing-2) var(--emp-spacing-4) var(--emp-color-background));
+}
+.emp-root .emp-picture__viewport[data-hidden] { visibility: hidden; }
+.emp-root .emp-picture__viewport::-webkit-scrollbar { display: none; }
+.emp-root .emp-picture__viewport[data-zoomed] { cursor: grab; }
+.emp-root .emp-picture__viewport[data-zoomed]:active { cursor: grabbing; }
+.emp-root .emp-picture__viewport img { display: block; pointer-events: none; }
+.emp-root .emp-picture__controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--emp-spacing-1);
+  min-height: var(--emp-layout-tabbar);
+  padding: var(--emp-spacing-1) var(--emp-spacing-2);
+  border-radius: var(--emp-radius-large);
+  background: var(--emp-window-reflection), color-mix(in srgb, var(--emp-color-panel) 92%, transparent);
+  box-shadow: var(--emp-shadow-raised);
+  color: var(--emp-color-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.emp-root .emp-picture__controls button:not(.emp-icon-button) { min-width: var(--emp-spacing-7); text-align: center; }
+.emp-root .emp-picture__controls button:not(:disabled):hover { color: var(--emp-color-strong); }
+.emp-root .emp-picture__dimensions {
+  padding: 0 var(--emp-spacing-3) 0 var(--emp-spacing-1);
+  border-right: 1px solid var(--emp-color-line-strong);
+  color: var(--emp-color-muted);
+  font-size: var(--emp-type-size-xs);
+}
+.emp-root[data-compact] .emp-picture__dimensions { display: none; }
+.emp-root[data-compact] .emp-picture[data-floating] .emp-picture__bounds { inset: calc(var(--emp-spacing-7) + var(--emp-spacing-4)) var(--emp-spacing-2); }
+@media (prefers-reduced-motion: no-preference) {
+  .emp-root .emp-picture[data-floating] .emp-picture__content[data-ready] {
+    animation: emp-picture-open var(--emp-motion-fast) var(--emp-motion-ease);
+  }
+}
+@keyframes emp-picture-open {
+  from { opacity: 0; transform: scale(.985); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .emp-root .emp-picture[data-floating] {
+    background: var(--emp-color-background);
+  }
+  .emp-root:has(.emp-picture[data-floating][open]) > :is(.emp-window-rail, .emp-window-surface, .emp-main, .emp-sidebar, .emp-statusbar) {
+    filter: none;
+  }
+}

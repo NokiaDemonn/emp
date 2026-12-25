@@ -24,6 +24,22 @@ import type { ContextUsage } from "./generated/ContextUsage";
 import type { SlashCommand } from "./generated/SlashCommand";
 import type { DaemonSettings } from "./generated/DaemonSettings";
 import type { DeviceIdParams } from "./generated/DeviceIdParams";
+import type { CodeLookup } from "./generated/CodeLookup";
+import type { CodeMatches } from "./generated/CodeMatches";
+import type { AgentJob } from "./generated/AgentJob";
+import type { CompareParams } from "./generated/CompareParams";
+import type { ComparisonPlan } from "./generated/ComparisonPlan";
+import type { AttemptParams } from "./generated/AttemptParams";
+import type { RetryParams } from "./generated/RetryParams";
+import type { JobPreview } from "./generated/JobPreview";
+import type { PlanParams } from "./generated/PlanParams";
+import type { TurnReport } from "./generated/TurnReport";
+import type { MemoryChanged } from "./generated/MemoryChanged";
+import type { MemoryLibrary } from "./generated/MemoryLibrary";
+import type { MemoryTarget } from "./generated/MemoryTarget";
+import type { MemoryVersion } from "./generated/MemoryVersion";
+import type { MemoryRevision } from "./generated/MemoryRevision";
+import type { MemoryEdit } from "./generated/MemoryEdit";
 import type { ModelOption } from "./generated/ModelOption";
 import type { PairingCode } from "./generated/PairingCode";
 import type { PhoneStatus } from "./generated/PhoneStatus";
@@ -54,6 +70,8 @@ import type { SchedulePreview } from "./generated/SchedulePreview";
 import type { SchedulePreviewParams } from "./generated/SchedulePreviewParams";
 import type { ScheduleSaveParams } from "./generated/ScheduleSaveParams";
 import type { ThreadIdParams } from "./generated/ThreadIdParams";
+import type { ThreadRenameParams } from "./generated/ThreadRenameParams";
+import type { ThreadSaveParams } from "./generated/ThreadSaveParams";
 import type { ThreadsListParams } from "./generated/ThreadsListParams";
 import type { TranscriptItem } from "./generated/TranscriptItem";
 import type { TranscriptParams } from "./generated/TranscriptParams";
@@ -67,6 +85,9 @@ import type { TerminalSnapshot } from "./generated/TerminalSnapshot";
 import type { TerminalWriteParams } from "./generated/TerminalWriteParams";
 import type { ThreadEvent } from "./generated/ThreadEvent";
 import type { ThreadSendParams } from "./generated/ThreadSendParams";
+import type { PromptReviewParams } from "./generated/PromptReviewParams";
+import type { PromptReview } from "./generated/PromptReview";
+import type { RelatedThread } from "./generated/RelatedThread";
 import type { ThreadStartParams } from "./generated/ThreadStartParams";
 import type { ThreadTakeoverParams } from "./generated/ThreadTakeoverParams";
 
@@ -76,14 +97,32 @@ export const PROTOCOL_VERSION = 1;
 /** Client → daemon requests. `params: undefined` means the method takes no params. */
 export interface EmpMethods {
   hello: { params: HelloParams; result: HelloResult };
+  "prompts.review": { params: PromptReviewParams; result: PromptReview };
   doctor: { params: undefined; result: DoctorReport };
   /** Long-running; emits `import.progress` then `import.finished` while it runs. */
   "import.run": { params: ImportRunParams; result: ImportReport };
+  "code.lookup": { params: CodeLookup; result: CodeMatches };
+  "jobs.list": { params: undefined; result: AgentJob[] };
+  "jobs.plan": { params: PlanParams; result: ComparisonPlan };
+  "jobs.compare": { params: CompareParams; result: AgentJob };
+  "jobs.preview": { params: AttemptParams; result: JobPreview };
+  "jobs.retry": { params: RetryParams; result: AgentJob };
+  "jobs.reviewed": { params: AttemptParams; result: AgentJob };
+  "jobs.choose": { params: AttemptParams; result: AgentJob };
+  "work.recent": { params: ThreadIdParams; result: TurnReport[] };
+  "memory.list": { params: undefined; result: MemoryLibrary };
+  "memory.preview": { params: MemoryTarget; result: MemoryLibrary };
+  "memory.history": { params: MemoryVersion; result: MemoryRevision[] };
+  "memory.edit": { params: MemoryEdit; result: null };
   "projects.list": { params: undefined; result: Project[] };
   "agents.list": { params: undefined; result: AgentProfile[] };
   "threads.list": { params: ThreadsListParams; result: Page<Thread> };
   /** Fails with `RPC_ERROR_CODES.NOT_FOUND` when the thread does not exist. */
+  "threads.related": { params: ThreadIdParams; result: RelatedThread[] };
   "threads.get": { params: ThreadIdParams; result: Thread };
+  "threads.rename": { params: ThreadRenameParams; result: Thread };
+  "threads.saved": { params: undefined; result: Thread[] };
+  "threads.setSaved": { params: ThreadSaveParams; result: Thread[] };
   "threads.transcript": { params: TranscriptParams; result: Page<TranscriptItem> };
   /** `null` when the harness cannot resume this session. */
   "threads.resumeCommand": { params: ThreadIdParams; result: SpawnSpec | null };
@@ -189,6 +228,10 @@ export interface EmpNotifications {
   "terminal.output": TerminalOutput;
   "terminal.state": TerminalInfo;
   "thread.event": ThreadEvent;
+  "thread.renamed": Thread;
+  "jobs.changed": null;
+  "memory.changed": MemoryChanged;
+  "threads.savedChanged": Thread[];
   "settings.changed": DaemonSettings;
   "groups.changed": ThreadGroup[];
   "schedules.changed": Schedule[];
@@ -203,12 +246,30 @@ export type EmpResult<M extends EmpMethodName> = EmpMethods[M]["result"];
 
 export const EMP_METHODS = [
   "hello",
+  "prompts.review",
   "doctor",
   "import.run",
+  "code.lookup",
+  "jobs.list",
+  "jobs.plan",
+  "jobs.compare",
+  "jobs.preview",
+  "jobs.retry",
+  "jobs.reviewed",
+  "jobs.choose",
+  "work.recent",
+  "memory.list",
+  "memory.preview",
+  "memory.history",
+  "memory.edit",
   "projects.list",
   "agents.list",
   "threads.list",
+  "threads.related",
   "threads.get",
+  "threads.rename",
+  "threads.saved",
+  "threads.setSaved",
   "threads.transcript",
   "threads.resumeCommand",
   "threads.context",
@@ -269,6 +330,10 @@ export const EMP_NOTIFICATIONS = [
   "terminal.output",
   "terminal.state",
   "thread.event",
+  "thread.renamed",
+  "jobs.changed",
+  "memory.changed",
+  "threads.savedChanged",
   "settings.changed",
   "groups.changed",
   "schedules.changed",

@@ -1,133 +1,84 @@
-// Hermes-style sidebar: Threads / Agents tabs, primary nav, search, Live, then date-grouped
-// threads. It replaces the separate thread-list column.
+// Threads / Saved / Agents share the sidebar and its quick actions.
 
 import { Fragment, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { LiveThread, Thread } from "@emp/protocol";
-import { ErrorState, HarnessBadge, Kbd } from "../components/common";
-import { IconAgents, IconChevron, IconClock, IconFilter, IconFolder, IconFolderPlus, IconPlus, IconSearch, IconServer, IconSettings, IconSuki, IconSources, IconTerminal } from "../components/icons";
-import { cleanTitle, dateGroup } from "../lib/format";
+import { ErrorState, HarnessBadge } from "../components/common";
+import { EmpWordmark } from "../components/EmpWordmark";
+import { PhoneSheet, useCompact } from "../components/PhoneSheet";
+import { IconChevron, IconClose, IconFilter, IconFolderPlus, IconLayout, IconSearch, IconSettings } from "../components/icons";
+import { threadTitle } from "../store/threadTitles";
+import { dateGroup } from "../lib/format";
 import { marqueeHandlers } from "../lib/marquee";
 import { formatShort } from "../lib/time";
-import { useWorkspace } from "../store/context";
-import { NAV_LABELS, clampScale, visible, type NavId } from "../store/settings";
+import { useHost, useWorkspace } from "../store/context";
+import { clampScale, visible } from "../store/settings";
 import { CHAT_HARNESSES, HARNESS_FILTERS, TERMINAL_PROGRAMS, hasMoreThreads, selectedProject, showsGroups } from "../store/workspace";
 import { GroupRow, NewGroupField, ThreadMenu, dragThread, groupThreadTitle, useThreadDrop } from "./ThreadGroups";
+import { SidebarNav, WorkspaceMenu, WorkspaceNav } from "./WorkspaceMenu";
+import { Spotlight } from "./Spotlight";
+import { SavedThreads } from "./SavedThreads";
 
 const SEARCH_DEBOUNCE_MS = 250;
+const SIDEBAR_TABS = [
+  { id: "threads", label: "Threads" },
+  { id: "saved", label: "Saved" },
+  { id: "agents", label: "Agents" },
+] as const;
 
 export function Sidebar({ idPrefix }: { idPrefix: string }) {
+  const compact = useCompact();
+  const drawer = useWorkspace((s) => s.drawerOpen);
+  const setDrawer = useWorkspace((s) => s.setDrawerOpen);
+  const [tools, setTools] = useState(false);
   const tab = useWorkspace((s) => s.sidebarTab);
   const setTab = useWorkspace((s) => s.setSidebarTab);
-  const activeTab = useWorkspace((s) => s.activeTab);
-  const openNew = useWorkspace((s) => s.setNewThreadOpen);
+  const { windowControls } = useHost();
   const showSection = useWorkspace((s) => s.showSection);
-  const terminals = useWorkspace((s) => s.terminals);
-  const nav = useWorkspace((s) => s.settings.nav);
-  const settingsOpen = useWorkspace((s) => s.settingsPage !== null);
-  const runningTerminals = Object.values(terminals).filter((t) => t.state === "running").length;
-  const sukiOpen = useWorkspace((s) => s.suki.open);
-  const setSukiOpen = useWorkspace((s) => s.setSukiOpen);
-  const devServers = useWorkspace((s) => s.servers.data?.filter((d) => d.kind === "dev").length ?? 0);
-  const activeSchedules = useWorkspace((s) => s.schedules.data?.filter((x) => x.enabled).length ?? 0);
-
-  const item = (id: NavId) => {
-    switch (id) {
-      case "suki":
-        return (
-          <NavItem key={id} icon={<IconSuki />} current={sukiOpen} onClick={() => setSukiOpen(!sukiOpen)} trailing={<KeyCombo keys={["⌘", "/"]} />}>
-            {NAV_LABELS.suki}
-          </NavItem>
-        );
-      case "new":
-        return (
-          <NavItem key={id} icon={<IconPlus />} current={activeTab === "new"} onClick={() => openNew(true)} trailing={<KeyCombo keys={["⌘", "N"]} />}>
-            {NAV_LABELS.new}
-          </NavItem>
-        );
-      case "terminals":
-        return (
-          <NavItem
-            key={id}
-            icon={<IconTerminal />}
-            current={activeTab === "page:terminals"}
-            onClick={() => showSection("terminals")}
-            trailing={runningTerminals > 0 ? <span className="emp-count">{runningTerminals}</span> : undefined}
-          >
-            {NAV_LABELS.terminals}
-          </NavItem>
-        );
-      case "servers":
-        return (
-          <NavItem
-            key={id}
-            icon={<IconServer />}
-            current={activeTab === "page:servers"}
-            onClick={() => showSection("servers")}
-            trailing={devServers > 0 ? <span className="emp-count">{devServers}</span> : undefined}
-          >
-            {NAV_LABELS.servers}
-          </NavItem>
-        );
-      case "schedules":
-        return (
-          <NavItem
-            key={id}
-            icon={<IconClock />}
-            current={activeTab === "page:schedules"}
-            onClick={() => showSection("schedules")}
-            trailing={activeSchedules > 0 ? <span className="emp-count">{activeSchedules}</span> : undefined}
-          >
-            {NAV_LABELS.schedules}
-          </NavItem>
-        );
-      case "projects":
-        return (
-          <NavItem key={id} icon={<IconFolder />} current={activeTab === "page:projects"} onClick={() => showSection("projects")}>
-            {NAV_LABELS.projects}
-          </NavItem>
-        );
-      case "agents":
-        return (
-          <NavItem key={id} icon={<IconAgents />} current={activeTab === "page:agents"} onClick={() => showSection("agents")}>
-            {NAV_LABELS.agents}
-          </NavItem>
-        );
-      case "sources":
-        return (
-          <NavItem key={id} icon={<IconSources />} current={activeTab === "page:import"} onClick={() => showSection("import")}>
-            {NAV_LABELS.sources}
-          </NavItem>
-        );
-      case "settings":
-        return (
-          <NavItem key={id} icon={<IconSettings />} current={settingsOpen} onClick={() => showSection("settings")} trailing={<KeyCombo keys={["⌘", ","]} />}>
-            {NAV_LABELS.settings}
-          </NavItem>
-        );
-    }
-  };
 
   return (
-    <nav className="emp-sidebar" data-orion-ui="panel" aria-label="EMP">
+    <nav className="emp-sidebar" data-orion-ui="panel" aria-label="EMP" inert={compact && !drawer}
+      onKeyDown={(e) => { if (compact && e.key === "Escape" && !e.defaultPrevented) setDrawer(false); }}>
       <ResizeHandle />
       <div className="emp-sb-head">
         <span className="emp-brand" data-orion-ui="title">
-          EMP
+          <EmpWordmark />
         </span>
+        {!compact && !windowControls && <WorkspaceMenu />}
+        {compact && <>
+          <span className="emp-row__spacer" />
+          <button type="button" className="emp-button emp-button--ghost" aria-expanded={tools} onClick={() => setTools(true)}><IconLayout />Tools</button>
+          <button type="button" className="emp-icon-button" aria-label="Settings" onClick={() => showSection("settings")}><IconSettings /></button>
+          <button type="button" className="emp-icon-button" aria-label="Close navigation" onClick={() => setDrawer(false)}><IconClose /></button>
+          {tools && drawer && <PhoneSheet title="Workspace tools" close={() => setTools(false)}>
+            <WorkspaceNav dismiss={() => setTools(false)} />
+          </PhoneSheet>}
+        </>}
       </div>
 
-      <div className="emp-tabs emp-tabs--sidebar" role="tablist" aria-label="Sidebar">
-        <button type="button" role="tab" className="emp-tab" aria-selected={tab === "threads"} onClick={() => setTab("threads")}>
-          Threads
-        </button>
-        <button type="button" role="tab" className="emp-tab" aria-selected={tab === "agents"} onClick={() => setTab("agents")}>
-          Agents
-        </button>
+      <div className="emp-tabs emp-tabs--sidebar" role="tablist" aria-label="Sidebar" onKeyDown={(e) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+        e.preventDefault();
+        const count = SIDEBAR_TABS.length;
+        const step = e.key === "ArrowLeft" ? -1 : 1;
+        const index = SIDEBAR_TABS.findIndex((t) => t.id === tab);
+        const next = e.key === "Home" ? 0 : e.key === "End" ? count - 1 : (index + step + count) % count;
+        setTab(SIDEBAR_TABS[next]!.id);
+        e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+      }}>
+        {SIDEBAR_TABS.map(({ id, label }) => (
+          <button key={id} type="button" role="tab" className="emp-tab" aria-selected={tab === id}
+            tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
+            {label}
+          </button>
+        ))}
       </div>
 
-      <div className="emp-nav">{nav.filter((e) => e.visible).map((e) => item(e.id))}</div>
+      <SidebarNav />
+      {tab === "threads" && <Spotlight />}
 
-      {tab === "threads" ? <ThreadsPane idPrefix={idPrefix} /> : <AgentsPane />}
+      {tab === "threads" && <ThreadsPane idPrefix={idPrefix} />}
+      {tab === "saved" && <SavedThreads />}
+      {tab === "agents" && <AgentsPane />}
     </nav>
   );
 }
@@ -173,26 +124,6 @@ function ResizeHandle() {
   );
 }
 
-function KeyCombo({ keys }: { keys: string[] }) {
-  return (
-    <span className="emp-keys" aria-hidden="true">
-      {keys.map((k) => (
-        <Kbd key={k}>{k}</Kbd>
-      ))}
-    </span>
-  );
-}
-
-function NavItem(props: { icon: ReactNode; current: boolean; onClick(): void; trailing?: ReactNode; children: ReactNode }) {
-  return (
-    <button type="button" className="emp-nav__item" aria-current={props.current ? "page" : undefined} onClick={props.onClick}>
-      <span className="emp-nav__icon">{props.icon}</span>
-      <span className="emp-truncate">{props.children}</span>
-      {props.trailing}
-    </button>
-  );
-}
-
 /** Blue tracked label with Hermes's dither square. */
 function SectionLabel({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
@@ -211,6 +142,7 @@ function liveStatus(l: LiveThread | undefined): string | null {
 }
 
 function ThreadsPane({ idPrefix }: { idPrefix: string }) {
+  const showSection = useWorkspace((s) => s.showSection);
   const filter = useWorkspace((s) => s.filter);
   const threads = useWorkspace((s) => s.threads);
   const live = useWorkspace((s) => s.live);
@@ -219,6 +151,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
   const project = useWorkspace(selectedProject);
   const projects = useWorkspace((s) => s.projects);
   const now = useWorkspace((s) => s.now);
+  const edits = useWorkspace((s) => s.titleEdits);
   const focusTick = useWorkspace((s) => s.searchFocusTick);
   const setQuery = useWorkspace((s) => s.setQuery);
   const setHarness = useWorkspace((s) => s.setHarness);
@@ -270,6 +203,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
   );
 
   const onListKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
     const items = threads.items;
     if (!items.length) return;
     const idx = items.findIndex((t) => t.id === activeId);
@@ -319,7 +253,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
           onOpen={onOpen}
         />
         {open && (
-          <div className="emp-sb-children" role="group" aria-label={`Subagents of ${cleanTitle(t.title)}`}>
+          <div className="emp-sb-children" role="group" aria-label={`Subagents of ${threadTitle(t, edits)}`}>
             {kids?.status === "loading" && !kids.data && <div className="emp-sb-note">Loading…</div>}
             {kids?.status === "error" && <div className="emp-sb-note">{kids.error}</div>}
             {kids?.data?.map((c) => renderThread(c, null, depth + 1))}
@@ -393,7 +327,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
                   <span className="emp-sb-bullet" data-status={liveStatus(l) ?? undefined} />
                   <span className="emp-sb-row__title emp-truncate emp-marquee">
                     <span className="emp-marquee__inner">
-                      {t ? cleanTitle(t.title) : (groupThreadTitle(groups, l.threadId) ?? `Thread ${l.threadId.slice(-6)}`)}
+                      {t ? threadTitle(t, edits) : (groupThreadTitle(groups, l.threadId, edits) ?? `Thread ${l.threadId.slice(-6)}`)}
                     </span>
                   </span>
                   <span className="emp-sb-row__time">{l.owner === "terminal" ? "term" : l.status === "running" ? "run" : ""}</span>
@@ -477,7 +411,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
             <ErrorState message={threads.error ?? "Could not load threads"} onRetry={() => void loadThreads()} />
           )}
           {threads.status === "ready" && threads.items.length === 0 && (
-            <div className="emp-sb-note">{filter.query || filtered ? "No matching threads" : "No threads yet. Open Sources to import."}</div>
+            <div className="emp-sb-note">{filter.query || filtered ? "No matching threads" : <>No threads yet. <button type="button" className="emp-link" onClick={() => showSection("import")}>Import chats</button></>}</div>
           )}
 
           {threads.items.map((t, i) => {
@@ -523,6 +457,8 @@ interface ThreadRowProps {
 }
 
 const ThreadRow = memo(function ThreadRow({ domId, thread, now, selected, active, liveStatus, groupId, depth = 0, expanded, onToggle, onOpen }: ThreadRowProps) {
+  const edits = useWorkspace((s) => s.titleEdits);
+  const draft = useWorkspace((s) => !!s.draftTexts[thread.id] || !!s.drafts[thread.id]?.length);
   return (
     <div
       id={domId}
@@ -541,7 +477,7 @@ const ThreadRow = memo(function ThreadRow({ domId, thread, now, selected, active
     >
       <span className="emp-sb-bullet" data-status={liveStatus ?? undefined} data-harness={thread.harness} />
       <span className="emp-sb-row__title emp-truncate emp-marquee">
-        <span className="emp-marquee__inner">{cleanTitle(thread.title)}</span>
+        <span className="emp-marquee__inner">{threadTitle(thread, edits)}</span>
       </span>
       {onToggle && (
         <button
@@ -558,8 +494,8 @@ const ThreadRow = memo(function ThreadRow({ domId, thread, now, selected, active
           <span>{thread.childCount}</span>
         </button>
       )}
-      <span className="emp-sb-row__time">{formatShort(thread.updatedAt, now)}</span>
-      <ThreadMenu threadId={thread.id} groupId={groupId} />
+      <span className="emp-sb-row__time" data-draft={draft || undefined}>{draft ? "Draft" : formatShort(thread.updatedAt, now)}</span>
+      <ThreadMenu thread={thread} groupId={groupId} />
     </div>
   );
 });
@@ -567,7 +503,7 @@ const ThreadRow = memo(function ThreadRow({ domId, thread, now, selected, active
 function AgentsPane() {
   const agents = useWorkspace((s) => s.agents);
   const openNew = useWorkspace((s) => s.setNewThreadOpen);
-  const setAgent = useWorkspace((s) => s.setNewThreadAgent);
+  const openSuki = useWorkspace((s) => s.setSukiOpen);
   const showSection = useWorkspace((s) => s.showSection);
   const runInTerminal = useWorkspace((s) => s.runInTerminal);
 
@@ -591,11 +527,11 @@ function AgentsPane() {
               key={a.id}
               type="button"
               className="emp-sb-row emp-sb-row--agent"
-              title={chat ? `New thread with ${a.name}` : `Open ${a.name} in a terminal (chat with ${a.harness} isn't supported yet)`}
+              title={a.coordinator ? "Ask Suki" : chat ? `New thread with ${a.name}` : `Open ${a.name} in a terminal (chat with ${a.harness} isn't supported yet)`}
               onClick={() => {
-                if (chat) {
-                  setAgent(a.id);
-                  openNew(true);
+                if (a.coordinator) openSuki(true);
+                else if (chat) {
+                  openNew(true, a.id);
                 } else if (a.harness === "shell") void runInTerminal("zsh", ["-l"], a.cwd, a.name);
                 else void runInTerminal(TERMINAL_PROGRAMS[a.harness] ?? a.harness, [], a.cwd, a.name);
               }}

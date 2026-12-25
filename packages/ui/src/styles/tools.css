@@ -1,0 +1,45 @@
+.emp-root .emp-tools-tabs,
+.emp-root .emp-code-choice,
+.emp-root .emp-code-find,
+.emp-root .emp-work-check {
+  display: flex;
+  gap: var(--emp-spacing-2);
+  align-items: center;
+}
+.emp-root .emp-tools-tabs { margin-bottom: var(--emp-spacing-4); flex-wrap: wrap; }
+.emp-root .emp-tools-tabs .emp-button[aria-pressed="true"] {
+  background: var(--emp-color-selected);
+  color: var(--emp-color-text);
+  border-color: var(--emp-color-accent);
+}
+.emp-root .emp-tools .emp-code-choice {
+  border-top: 1px solid var(--emp-color-line);
+  padding-block: var(--emp-spacing-2);
+  align-items: baseline;
+  justify-content: space-between;
+}
+.emp-root .emp-code-choice > :first-child { flex: 1; min-width: 0; }
+.emp-root .emp-code-piece summary { overflow-wrap: anywhere; color: var(--emp-color-text); cursor: pointer; }
+.emp-root .emp-code-piece pre {
+  font: var(--emp-type-size-xs)/var(--emp-type-line-height-prose) var(--emp-type-family-mono);
+  background: var(--emp-color-raised);
+  padding: var(--emp-spacing-2);
+  max-height: var(--emp-layout-field);
+  overflow: auto;
+  white-space: pre;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.emp-root .emp-work-report { display: grid; gap: var(--emp-spacing-1); border-top: 1px solid var(--emp-color-line); padding-top: var(--emp-spacing-3); overflow-wrap: anywhere; }
+.emp-root .emp-work-report > span { font-weight: var(--emp-type-weight-medium); }
+.emp-root .emp-work-check { justify-content: space-between; color: var(--emp-color-secondary); flex-wrap: wrap; }
+.emp-root .emp-work-check code { font: var(--emp-type-size-sm) var(--emp-type-family-mono); }
+.emp-root .emp-work-check [data-state="failed"] { color: var(--emp-color-error); }
+.emp-root .emp-work-check [data-state="passed"] { color: var(--emp-color-done); }
+
+.emp-root .emp-work-files summary { cursor: pointer; }
+.emp-root .emp-work-files .emp-work-check, .emp-root .emp-work-files p { margin-block: var(--emp-spacing-2); }
+.emp-root .emp-work-files .emp-work-check span { min-width: 0; }
+.emp-root .emp-work-comment, .emp-root .emp-work-comment label { display: grid; gap: var(--emp-spacing-2); }
+.emp-root .emp-work-comment textarea.emp-input { height: auto; min-height: var(--emp-spacing-7); resize: vertical; }
+.emp-root .emp-work-comment .emp-button { justify-self: start; }

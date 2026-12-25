@@ -1,8 +1,10 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CommandCard } from "../components/ChatCards";
 import { ErrorState, HarnessBadge } from "../components/common";
+import { EmpWordmark } from "../components/EmpWordmark";
 import {
   AttachButton,
+  useComposerHeight,
   DraftFiles,
   DropHint,
   commandRun,
@@ -12,42 +14,55 @@ import {
   usePasteFiles,
   useSlashMenu,
 } from "../components/ComposerParts";
-import { IconClock, IconPlus, IconSend } from "../components/icons";
-import { Picker } from "../components/Picker";
+import { useTurnMemory } from "../components/SharedMemory";
+import { usePromptCoach } from "../components/PromptCoach";
+import { useDictation } from "../components/Dictation";
+import { IconClock, IconFolder, IconPlus, IconSend, IconSources, IconSuki } from "../components/icons";
+import { EffortPicker, Picker } from "../components/Picker";
+import { useCompact } from "../components/PhoneSheet";
 import { folderLines } from "../lib/attach";
 import { newScheduleDraft } from "../lib/schedule";
 import { shortPath } from "../lib/format";
 import { isCopilotModel } from "../lib/models";
 import { useWorkspace } from "../store/context";
-import { CHAT_HARNESSES, NEW_DRAFT, newThreadProject } from "../store/workspace";
+import { NEW_DRAFT, agentDraft, isThreadAgent, newThreadAgent, newThreadProject } from "../store/workspace";
 
 /** The New thread tab, Hermes-style: a wordmark and one composer that picks the agent and folder. */
 export function NewThread() {
+  const compact = useCompact();
   const agents = useWorkspace((s) => s.agents);
   const pickedProject = useWorkspace(newThreadProject);
   const state = useWorkspace((s) => s.newThread);
   const start = useWorkspace((s) => s.startThread);
-  const agentId = useWorkspace((s) => s.newThreadAgentId);
+  const agent = useWorkspace(newThreadAgent);
+  const agentId = agent?.id ?? null;
+  const defaultAgentId = useWorkspace((s) => s.settings.defaultAgentId);
+  const updateSettings = useWorkspace((s) => s.updateSettings);
   const setAgentId = useWorkspace((s) => s.setNewThreadAgent);
   const loadAgents = useWorkspace((s) => s.loadAgents);
   const model = useWorkspace((s) => s.newThreadModel);
   const setModel = useWorkspace((s) => s.setNewThreadModel);
+  const effort = useWorkspace((s) => s.newThreadEffort);
+  const setEffort = useWorkspace((s) => s.setNewThreadEffort);
   const loadModels = useWorkspace((s) => s.loadModels);
   const models = useWorkspace((s) => s.models);
   const projects = useWorkspace((s) => s.projects.data);
   const setProjectId = useWorkspace((s) => s.setNewThreadProject);
   const showSection = useWorkspace((s) => s.showSection);
-  // Suki has its own panel (⌘/).
-  const usable = useMemo(() => (agents.data ?? []).filter((a) => CHAT_HARNESSES.includes(a.harness) && !a.coordinator), [agents.data]);
-  const [cwd, setCwd] = useState<string | null>(null);
+  const openSuki = useWorkspace((s) => s.setSukiOpen);
+  const editAgent = useWorkspace((s) => s.editAgent);
+  const usable = useMemo(() => (agents.data ?? []).filter(isThreadAgent), [agents.data]);
+  const cwd = useWorkspace((s) => s.newThreadCwd);
+  const setCwd = useWorkspace((s) => s.setNewThreadCwd);
   const [editingDir, setEditingDir] = useState(false);
-  const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const runCommand = useWorkspace((s) => s.runCommand);
   const setNewThreadError = useWorkspace((s) => s.setNewThreadError);
   const signingIn = useWorkspace((s) => !!s.commandCards.new);
-  const clearDraft = useWorkspace((s) => s.clearDraft);
   const draft = useDraft(DRAFT);
+  const choice = useWorkspace((s) => s.memoryChoices[DRAFT]);
+  const chooseMemory = useWorkspace((s) => s.chooseMemory);
+  const { text, setText } = draft;
   const drop = useFileDrop(DRAFT, "workdir");
   const onPaste = usePasteFiles(DRAFT);
 
@@ -55,23 +70,11 @@ export function NewThread() {
     if (agents.status === "idle") void loadAgents();
   }, [agents.status, loadAgents]);
 
-  // Default to the agent picked in Settings, else the first chat-capable agent.
-  const defaultAgentId = useWorkspace((s) => s.settings.defaultAgentId);
-  useEffect(() => {
-    if (usable.length === 0 || usable.some((a) => a.id === agentId)) return;
-    setAgentId((usable.find((a) => a.id === defaultAgentId) ?? usable[0])!.id);
-  }, [usable, agentId, setAgentId, defaultAgentId]);
+  useEffect(() => { if (!compact) inputRef.current?.focus(); }, [agentId, compact]);
 
-  useEffect(() => inputRef.current?.focus(), [agentId]);
+  const voice = useDictation(DRAFT, inputRef, state.sending);
+  useComposerHeight(inputRef, text);
 
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
-
-  const agent = usable.find((a) => a.id === agentId) ?? null;
   const modelsKey = agent ? `${agent.harness}:${agent.harness === "hermes" ? (agent.harnessProfile ?? "") : ""}` : "";
   const modelState = models[modelsKey];
   const catalogue = modelState?.data ?? [];
@@ -84,13 +87,14 @@ export function NewThread() {
   // means the agent can't start until the owner logs in.
   const provider = agent?.harness === "pi" ? agent.model?.split("/")[0] : undefined;
   const signInNeeded =
-    !!provider && models[modelsKey]?.status === "ready" && catalogue.length > 0 && !catalogue.some((m) => m.group === provider);
+    !model && !!provider && modelState?.status === "ready" && !catalogue.some((m) => m.id === agent?.model || m.group === provider);
 
   // Picked project (composer) > sidebar project filter > the agent's own folder.
   // A dropped working folder beats them all (it's the project if one lives there).
   const dir = draft.workdir ?? cwd ?? pickedProject?.rootPath ?? agent?.cwd ?? null;
   const droppedProject = draft.workdir ? (projects?.find((p) => p.rootPath === draft.workdir) ?? null) : null;
   const projectFor = draft.workdir ? (droppedProject?.id ?? null) : cwd ? null : (pickedProject?.id ?? null);
+  const memory = useTurnMemory(DRAFT, { projectId: projectFor, threadId: null, agentId }, agent?.name ?? "agent", !!agent);
   const editSchedule = useWorkspace((s) => s.editSchedule);
   const setDraftFolder = useWorkspace((s) => s.setDraftFolder);
   /** Picking a folder another way makes a dropped working folder context. */
@@ -100,15 +104,16 @@ export function NewThread() {
   };
   const defaultModel = agent?.model ?? (agent?.harness === "hermes" ? "profile model" : "harness default");
   const defaultAllowed = !isCopilotModel(defaultModel);
+  const efforts = catalogue.find((m) => m.id === (model ?? agent?.model))?.efforts;
 
   const submitText = async (raw: string) => {
     const msg = raw.trim();
     const attached = draft.ids.length + draft.folders.length;
-    if (!agent || (!msg && attached === 0) || draft.uploading || state.sending) return;
+    if (voice.active || !agent || (!msg && attached === 0) || draft.uploading || state.sending) return;
     const run = slashName(msg) && attached === 0 ? commandRun(msg, await slash.ensure()) : "chat";
     // Commands that need the harness's own UI (`/login`, `/settings`, …) open in a card below.
     if (run === "terminal") {
-      if (await runCommand(msg, { agentId: agent.id })) setText("");
+      if (await runCommand(msg, { agentId: agent.id })) draft.sent();
       return;
     }
     // Before a thread exists only `/model <id>` means something (it picks the model), and
@@ -118,136 +123,180 @@ export function NewThread() {
       const [name, ...rest] = msg.slice(1).split(/\s+/);
       if (name === "model" && rest.length > 0) {
         setModel(rest.join(" "));
-        setText("");
-      } else if (name === "new") setText("");
-      else setNewThreadError(`/${name} works inside a thread; start one first.`);
+        draft.sent();
+      } else if (name === "new") {
+        draft.sent();
+        setAgentId(null);
+      } else setNewThreadError(`/${name} works inside a thread; start one first.`);
       return;
     }
     const full = draft.folders.length ? [msg, folderLines(draft.folders)].filter(Boolean).join("\n\n") : msg;
     const ok = await start(agent.id, full, dir, {
       model,
+      effort,
       projectId: projectFor,
       attachments: draft.ids,
+      memory: memory.turn(msg),
     });
-    if (ok) clearDraft(DRAFT);
+    if (ok) {
+      draft.sent();
+      setCwd(null);
+    }
   };
   const slash = useSlashMenu(agent?.harness ?? null, agent?.id ?? null, text, setText, (t) => void submitText(t));
-  const submit = () => void submitText(text);
+  const coach = usePromptCoach(DRAFT, draft, inputRef, voice.active || !agent || state.sending,
+    JSON.stringify([agentId, model, dir]), () => submitText(text));
+  const submit = () => coach.submit();
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (slash.onKeyDown(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!compact || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       submit();
     }
   };
 
+  const agentPicker = (
+    <Picker
+      label={agent ? agent.name : agents.status === "loading" ? "Loading…" : "Pick an agent"}
+      title="Agent"
+      value={agentId}
+      onChange={setAgentId}
+      defaultChoice={{ value: defaultAgentId, onChange: (id) => updateSettings({ defaultAgentId: id }) }}
+      options={usable.map((a) => ({
+        id: a.id,
+        label: a.name,
+        detail: (
+          <>
+            <HarnessBadge harness={a.harness} /> <span className="emp-mono emp-truncate">{a.model ?? "default"}</span>
+          </>
+        ),
+      }))}
+    />
+  );
+  const folderButton = (
+    <button
+      type="button"
+      className="emp-icon-button emp-composer__plus"
+      aria-label="Choose folder"
+      aria-expanded={editingDir}
+      title={dir ? `Folder: ${dir}` : "Choose folder"}
+      onClick={() => setEditingDir((v) => !v)}
+    >
+      {compact ? <IconFolder /> : <IconPlus />}
+    </button>
+  );
+
+  const noAgents = agents.status === "ready" && usable.length === 0;
   return (
     <section className="emp-detail emp-new" aria-label="New thread" {...drop.props}>
       <DropHint dropping={drop.dropping} />
       <div className="emp-new__hero">
         <h1 className="emp-wordmark" aria-label="EMP">
-          EMP
+          <EmpWordmark decorative />
         </h1>
         <p className="emp-new__tagline">
-          {agent?.role ?? "Start a thread with any of your agents. Pick one below, say what you need, and it starts working."}
+          {noAgents ? "Import your chats or create an agent to start your first thread." : agent?.role || "Choose an agent and send a message to start a thread."}
         </p>
+        <div className="emp-new__actions">
+          <button type="button" className="emp-button" onClick={() => openSuki(true)}><IconSuki />Ask Suki</button>
+          <button type="button" className="emp-button" onClick={() => showSection("import")}><IconSources />Import chats</button>
+          {noAgents && <button type="button" className="emp-button" onClick={() => { showSection("agents"); editAgent(agentDraft()); }}><IconPlus />New agent</button>}
+        </div>
       </div>
 
-      <div className="emp-composer">
+      <div className="emp-composer" hidden={noAgents && !text && !draft.files.length}>
+        {agents.status === "error" && <ErrorState message={agents.error ?? "Couldn’t load agents."} onRetry={() => void loadAgents()} />}
         {state.error && <ErrorState message={state.error} />}
-        <div className="emp-composer__card">
-          {slash.menu}
+        <div className="emp-composer__card" onKeyDownCapture={voice.onKeyDownCapture}>
+          {choice?.handoff && <div className="emp-handoff-origin">
+            <span className="emp-truncate">{choice.handoff.review ? "Review" : "Continuing"} · {choice.originTitle}</span>
+            <button className="emp-link" type="button" onClick={() => chooseMemory(DRAFT, { handoff: undefined, originTitle: undefined })}>
+              Remove link
+            </button>
+          </div>}
+          {voice.status}
+          {coach.panel}
+          {!voice.active && slash.menu}
           <DraftFiles draft={DRAFT} />
           <div className="emp-composer__row">
-            <button
-              type="button"
-              className="emp-icon-button emp-composer__plus"
-              aria-label="Choose folder"
-              title={dir ? `Folder: ${dir}` : "Choose folder"}
-              onClick={() => setEditingDir((v) => !v)}
-            >
-              <IconPlus />
-            </button>
             <textarea
               ref={inputRef}
               className="emp-composer__input"
               data-orion-ui="input"
               rows={1}
               aria-label="First message"
-              placeholder={state.sending ? "Starting…" : "What are we building? / for commands"}
+              placeholder={state.sending ? "Starting…" : compact ? "What are we building?" : "What are we building? / for commands"}
               value={text}
+              readOnly={voice.active}
               disabled={state.sending}
               onPaste={onPaste}
+              onDrop={memory.markExternal}
               onChange={(e) => setText(e.target.value)}
+              {...coach.events}
               onKeyDown={onKeyDown}
             />
             <div className="emp-composer__controls">
+              {!compact && folderButton}
               <AttachButton draft={DRAFT} disabled={state.sending} />
-              <Picker
-                label={agent ? agent.name : agents.status === "loading" ? "Loading…" : "Pick an agent"}
-                title="Agent"
-                value={agentId}
-                onChange={setAgentId}
-                options={usable.map((a) => ({
-                  id: a.id,
-                  label: a.name,
-                  detail: (
-                    <>
-                      <HarnessBadge harness={a.harness} /> <span className="emp-mono">{a.model ?? "default"}</span>
-                    </>
-                  ),
-                }))}
-              />
-              {agent && (
-                <Picker
-                  key={modelsKey}
-                  label={catalogue.find((m) => m.id === (model ?? defaultModel))?.label ?? (model || (defaultAllowed ? shortModel(defaultModel) : "Pick a model"))}
-                  title="Model"
-                  value={model ?? ""}
-                  onChange={(id) => setModel(id || null)}
-                  onOpen={() => void loadModels(agent.harness, agent.harness === "hermes" ? agent.harnessProfile : null, true)}
-                  options={[
-                    ...(defaultAllowed ? [{ id: "", label: "Agent default", detail: <span className="emp-mono">{defaultModel}</span> }] : []),
-                    ...catalogue.map((m) => ({ id: m.id, label: m.label, group: m.group ?? undefined })),
-                    ...(!modelState || modelState.status === "loading"
-                      ? [{ id: "__loading", label: "Loading models…", disabled: true }]
-                      : modelState.status === "error"
-                        ? [{ id: "__error", label: "Couldn't load models · reopen to retry", detail: modelState.error, disabled: true }]
-                        : catalogue.length === 0
-                          ? [{ id: "__empty", label: "No additional models available", disabled: true }]
-                          : []),
-                  ]}
-                />
-              )}
-              <button
-                type="button"
-                className="emp-icon-button"
-                aria-label="Schedule it instead"
-                title="Schedule it instead: run later, or on a timetable"
-                disabled={!agent}
-                onClick={() =>
-                  agent &&
-                  editSchedule(
-                    newScheduleDraft(agent.id, {
-                      prompt: text.trim(),
-                      ...(draft.workdir || cwd ? { cwd: (draft.workdir ?? cwd)! } : {}),
-                      ...(projectFor ? { projectId: projectFor } : {}),
-                    }),
-                  )
-                }
-              >
-                <IconClock />
-              </button>
-              <button
-                type="button"
-                className="emp-send"
-                aria-label="Start thread"
-                title="Start thread"
-                disabled={!agent || (!text.trim() && draft.ids.length + draft.folders.length === 0) || draft.uploading || state.sending}
-                onClick={submit}
-              >
-                <IconSend />
-              </button>
+              {memory.button}
+              <div className="emp-composer__choices">
+                {!compact && agentPicker}
+                {agent && (
+                  <Picker
+                    key={modelsKey}
+                    label={catalogue.find((m) => m.id === (model ?? defaultModel))?.label ?? (model || (defaultAllowed ? shortModel(defaultModel) : "Pick a model"))}
+                    title="Model"
+                    value={model ?? ""}
+                    onChange={(id) => setModel(id || null)}
+                    onOpen={() => void loadModels(agent.harness, agent.harness === "hermes" ? agent.harnessProfile : null, true)}
+                    options={[
+                      ...(defaultAllowed ? [{ id: "", label: "Agent default", detail: <span className="emp-mono">{defaultModel}</span> }] : []),
+                      ...catalogue.map((m) => ({ id: m.id, label: m.label, group: m.group ?? undefined })),
+                      ...(!modelState || modelState.status === "loading"
+                        ? [{ id: "__loading", label: "Loading models…", disabled: true }]
+                        : modelState.status === "error"
+                          ? [{ id: "__error", label: "Couldn't load models · reopen to retry", detail: modelState.error, disabled: true }]
+                          : catalogue.length === 0
+                            ? [{ id: "__empty", label: "No additional models available", disabled: true }]
+                            : []),
+                    ]}
+                  />
+                )}
+                <EffortPicker levels={efforts} value={effort ?? (model ? null : agent?.effort)} onChange={setEffort} />
+              </div>
+              <div className="emp-composer__actions">
+                <button
+                  type="button"
+                  className="emp-icon-button"
+                  aria-label="Schedule it instead"
+                  title="Schedule it instead: run later, or on a timetable"
+                  disabled={!agent || voice.active}
+                  onClick={() =>
+                    agent &&
+                    editSchedule(
+                      newScheduleDraft(agent.id, {
+                        prompt: text.trim(),
+                        ...(draft.workdir || cwd ? { cwd: (draft.workdir ?? cwd)! } : {}),
+                        ...(projectFor ? { projectId: projectFor } : {}),
+                      }),
+                    )
+                  }
+                >
+                  <IconClock />
+                </button>
+                {coach.button}
+                {voice.button}
+                <button
+                  type="button"
+                  className="emp-send"
+                  aria-label="Start thread"
+                  title="Start thread"
+                  disabled={voice.active || !agent || (!text.trim() && draft.ids.length + draft.folders.length === 0) || draft.uploading || state.sending}
+                  onClick={submit}
+                >
+                  <IconSend />
+                </button>
+              </div>
             </div>
           </div>
           {editingDir && (
@@ -257,6 +306,7 @@ export function NewThread() {
                 className="emp-composer__dir emp-mono"
                 aria-label="Folder"
                 placeholder={shortPath(pickedProject?.rootPath ?? agent?.cwd ?? "~", 64)}
+                autoFocus={compact}
                 value={cwd ?? ""}
                 onChange={(e) => {
                   dropWorkdir();
@@ -279,6 +329,7 @@ export function NewThread() {
           </div>
         )}
         <div className="emp-composer__meta">
+          {compact && agentPicker}
           <Picker
             label={
               draft.workdir
@@ -304,10 +355,10 @@ export function NewThread() {
               { id: "__new", label: "New project…" },
             ]}
           />
-          <span className="emp-mono" title={dir ?? undefined}>
+          {compact ? folderButton : <span className="emp-mono" title={dir ?? undefined}>
             {dir ? shortPath(dir, 60) : "~"}
-          </span>
-          {agent?.effort && <span>{agent.effort}</span>}
+          </span>}
+          {!compact && agent?.effort && !efforts?.length && !model && <span>{agent.effort}</span>}
         </div>
       </div>
     </section>

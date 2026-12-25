@@ -470,6 +470,10 @@ impl Mapper {
                 self.next_model = Some(m);
                 Step::default().event(note)
             }
+            DriverCmd::SetEffort { level, .. } => {
+                self.effort = Some(level);
+                Step::default()
+            }
             DriverCmd::Command { name, args } => self.command(&name, args.trim()),
             DriverCmd::Answer { id, value, confirmed, cancelled } => self.answer(&id, value, confirmed, cancelled),
             DriverCmd::Shutdown => Step::default(),
@@ -483,7 +487,14 @@ impl Mapper {
             self.model = Some(m);
         }
         if let Some(e) = self.effort.take() {
-            p["effort"] = json!(e);
+            let effort = if e == "default" {
+                self.model.as_deref().and_then(crate::models::codex_default_effort)
+            } else {
+                Some(e)
+            };
+            if let Some(effort) = effort {
+                p["effort"] = json!(effort);
+            }
         }
         if self.autonomy >= emp_protocol::FULL_ACCESS {
             p["approvalPolicy"] = json!("never");

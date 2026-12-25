@@ -31,6 +31,8 @@ step "EMP.app"
 built="apps/desktop/src-tauri/target/release/bundle/macos/EMP.app"
 [[ -d "$built" ]] || { echo "no bundle at $built" >&2; exit 1; }
 
+bash scripts/sign-app.sh
+
 step "Install to $DEST"
 # Quit a running copy (its process is emp-desktop) so the new one actually launches next time.
 was_running=0

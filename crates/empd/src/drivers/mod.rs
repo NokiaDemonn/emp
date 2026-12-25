@@ -85,6 +85,8 @@ pub enum DriverCmd {
     Interrupt,
     /// Switch the session's model (an id from `models.list`) from its next turn on.
     SetModel(String),
+    /// Use this reasoning level from the next turn on. "default" clears the override.
+    SetEffort { level: String, model: Option<String> },
     /// A slash command EMP runs through the harness's API (pi, Codex): name without the slash.
     Command { name: String, args: String },
     /// The owner's answer to a [`DriverEvent::Ask`].

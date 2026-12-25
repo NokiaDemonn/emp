@@ -15,13 +15,17 @@ import {
   IconInfo,
   IconKeyboard,
   IconLayout,
+  IconMemory,
   IconMonitor,
   IconPalette,
   IconPhone,
   IconRefresh,
   IconSearch,
+  IconSuki,
 } from "../components/icons";
 import { Picker } from "../components/Picker";
+import { useCompact } from "../components/PhoneSheet";
+import { MemoryPage } from "../components/SharedMemory";
 import { PhonePage } from "./Phone";
 import { useHost, useWorkspace } from "../store/context";
 import { ColorWheel } from "../components/ColorWheel";
@@ -30,15 +34,16 @@ import {
   DEFAULT_SETTINGS,
   NAV_LABELS,
   PINNED_NAV,
+  SIDEBAR_NAV,
   SIDEBAR_SCALE_MAX,
   SIDEBAR_SCALE_MIN,
   isCustomAccent,
   moveNav,
   type NavEntry,
 } from "../store/settings";
-import { CHAT_HARNESSES } from "../store/workspace";
+import { isThreadAgent } from "../store/workspace";
 
-type PageId = "appearance/theme" | "appearance/window-layout" | "threads" | "phone" | "keyboard" | "about";
+type PageId = "appearance/theme" | "appearance/window-layout" | "threads" | "memory" | "phone" | "keyboard" | "about";
 
 interface NavLink {
   id: PageId | "appearance";
@@ -59,15 +64,17 @@ const NAV: NavLink[] = [
     ],
   },
   { id: "threads", label: "Threads", icon: IconChat },
+  { id: "memory", label: "Memory", icon: IconMemory },
   { id: "phone", label: "Phone", icon: IconPhone },
   { id: "keyboard", label: "Keyboard shortcuts", icon: IconKeyboard },
   { id: "about", label: "About", icon: IconInfo, gapBefore: true },
 ];
 
-const PAGE_IDS: PageId[] = ["appearance/theme", "appearance/window-layout", "threads", "phone", "keyboard", "about"];
+const PAGE_IDS: PageId[] = ["appearance/theme", "appearance/window-layout", "threads", "memory", "phone", "keyboard", "about"];
 
 /** Every row, for the pages and for search. */
 const ROWS: Record<string, { page: PageId; title: string; description?: string; keywords?: string }> = {
+  memory: { page: "memory", title: "Shared memory", keywords: "recall learn automatic preferences personal forget projects" },
   accent: {
     page: "appearance/theme",
     title: "Highlight colour",
@@ -110,8 +117,8 @@ const ROWS: Record<string, { page: PageId; title: string; description?: string; 
   statusBar: { page: "appearance/window-layout", title: "Status bar", description: "Daemon state, live counts and the version along the bottom." },
   navItems: {
     page: "appearance/window-layout",
-    title: "Sidebar items",
-    description: "Drag to reorder; switch off to hide. Settings always stays.",
+    title: "Workspace menu",
+    description: "Suki and New thread stay in the sidebar. Drag menu items to reorder them or switch them off to hide them.",
     keywords: "nav navigation order hide",
   },
   compaction: {
@@ -127,10 +134,22 @@ const ROWS: Record<string, { page: PageId; title: string; description?: string; 
     description: "A system notification when a reply finishes, fails or needs your input while you're looking elsewhere. Click it to open the chat.",
     keywords: "notify alert done finished sound",
   },
+  coachMode: {
+    page: "threads",
+    title: "Prompt Coach",
+    description: "Suggest checks your draft when you click Review. Auto checks after a pause and can add a term you can undo. Both send draft text to ChatGPT through Pi using your account. Leave private details out.",
+    keywords: "prompt coach auto review suggestions rewrite chatgpt pi",
+  },
+  coachWeb: {
+    page: "threads",
+    title: "Web research",
+    description: "Click Review to let Codex search a short topic and link its source. Automatic checks skip web search. With web off, Pi still reviews your draft.",
+    keywords: "prompt coach search internet web sources codex always",
+  },
   defaultAgent: {
     page: "threads",
     title: "Default agent",
-    description: "Picked first in the New thread composer.",
+    description: "Use this agent for new threads. You can switch agents for a single thread.",
     keywords: "desk new thread composer",
   },
   phoneAccess: {
@@ -258,6 +277,7 @@ export function SettingsOverlay() {
                   {page === "appearance/theme" && <ThemePage />}
                   {page === "appearance/window-layout" && <WindowLayoutPage />}
                   {page === "threads" && <ThreadsPage />}
+                  {page === "memory" && <MemoryPage />}
                   {page === "phone" && <PhonePage />}
                   {page === "keyboard" && <KeyboardPage />}
                   {page === "about" && <AboutPage />}
@@ -271,13 +291,24 @@ export function SettingsOverlay() {
   );
 }
 
+const pageLabel = (p: PageId) => {
+  const g = NAV.find((x) => x.id === p || x.children?.some((c) => c.id === p))!;
+  const c = g.children?.find((x) => x.id === p);
+  return c ? `${g.label} › ${c.label}` : g.label;
+};
+
 function SettingsNav({ page, onOpen }: { page: PageId; onOpen(page: PageId): void }) {
+  const compact = useCompact();
   const reset = useWorkspace((s) => s.updateSettings);
   const [confirming, setConfirming] = useState(false);
 
   return (
     <aside className="emp-overlay__rail" aria-label="Settings sections">
-      {NAV.map((g) => {
+      {compact ? (
+        <select className="emp-select" aria-label="Settings section" value={page} onChange={(e) => onOpen(e.target.value as PageId)}>
+          {PAGE_IDS.map((id) => <option value={id} key={id}>{pageLabel(id)}</option>)}
+        </select>
+      ) : NAV.map((g) => {
         const active = g.id === page || !!g.children?.some((c) => c.id === page);
         return (
           <Fragment key={g.id}>
@@ -376,14 +407,12 @@ function SearchPill({ query, onQuery }: { query: string | null; onQuery(q: strin
 function SearchResults({ query, onPick }: { query: string; onPick(row: string): void }) {
   const q = query.trim().toLowerCase();
   // Title matches first, then description/keyword matches.
+  const compact = useCompact();
   const hits = Object.entries(ROWS)
+    .filter(([id]) => !compact || id !== "layoutEditor")
     .filter(([, r]) => `${r.title} ${r.description ?? ""} ${r.keywords ?? ""}`.toLowerCase().includes(q))
     .sort(([, a], [, b]) => Number(!a.title.toLowerCase().includes(q)) - Number(!b.title.toLowerCase().includes(q)));
-  const pageLabel = (p: PageId) => {
-    const g = NAV.find((x) => x.id === p || x.children?.some((c) => c.id === p))!;
-    const c = g.children?.find((x) => x.id === p);
-    return c ? `${g.label} › ${c.label}` : g.label;
-  };
+
   return (
     <div className="emp-settings-content">
       <div className="emp-breadcrumb">
@@ -447,9 +476,12 @@ function ThemePage() {
         row="accent"
         wide
         action={
-          <button type="button" className="emp-button emp-button--ghost emp-button--small" data-orion-ui="button" disabled={!custom} onClick={() => update({ accent: DEFAULT_SETTINGS.accent })}>
-            Reset
-          </button>
+          <>
+            <IconSuki />
+            <button type="button" className="emp-button emp-button--ghost emp-button--small" data-orion-ui="button" disabled={!custom} onClick={() => update({ accent: DEFAULT_SETTINGS.accent })}>
+              Reset
+            </button>
+          </>
         }
         below={<ColorWheel label="Highlight colour" value={custom ? accent : TOKEN_ACCENT} onChange={(hex, final) => update({ accent: hex }, { persist: final })} />}
       />
@@ -468,6 +500,7 @@ function ThemePage() {
 }
 
 function WindowLayoutPage() {
+  const compact = useCompact();
   const s = useWorkspace((st) => st.settings);
   const update = useWorkspace((st) => st.updateSettings);
   const edit = useWorkspace((st) => st.setLayoutEditing);
@@ -475,7 +508,7 @@ function WindowLayoutPage() {
 
   return (
     <>
-      <ListRow
+      {!compact && <ListRow
         row="layoutEditor"
         action={
           <button type="button" className="emp-button" data-orion-ui="button" onClick={() => edit(true)}>
@@ -488,7 +521,7 @@ function WindowLayoutPage() {
             </span>
           </button>
         }
-      />
+      />}
       <ListRow
         row="interfaceMode"
         action={
@@ -560,12 +593,13 @@ function WindowLayoutPage() {
 
 /** Reorder (drag, or the arrow buttons) and show/hide the sidebar's nav items. */
 function NavOrder({ nav, onChange }: { nav: NavEntry[]; onChange(nav: NavEntry[]): void }) {
+  const firstMenuItem = SIDEBAR_NAV.length;
   const [dragId, setDragId] = useState<string | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
 
   const drop = (to: number) => {
     const from = nav.findIndex((e) => e.id === dragId);
-    if (from >= 0 && to !== from) onChange(moveNav(nav, nav[from]!.id, to > from ? to - from - 1 : to - from));
+    if (from >= firstMenuItem && to >= firstMenuItem && to !== from) onChange(moveNav(nav, nav[from]!.id, to > from ? to - from - 1 : to - from));
     setDragId(null);
     setOverIndex(null);
   };
@@ -578,7 +612,7 @@ function NavOrder({ nav, onChange }: { nav: NavEntry[]; onChange(nav: NavEntry[]
           <li
             key={e.id}
             className="emp-nav-order__item"
-            draggable
+            draggable={i >= firstMenuItem}
             data-dragging={dragId === e.id || undefined}
             data-drop={overIndex === i ? "before" : overIndex === i + 1 && i === nav.length - 1 ? "after" : undefined}
             onDragStart={(ev) => {
@@ -587,7 +621,7 @@ function NavOrder({ nav, onChange }: { nav: NavEntry[]; onChange(nav: NavEntry[]
               setDragId(e.id);
             }}
             onDragOver={(ev) => {
-              if (!dragId) return;
+              if (!dragId || i < firstMenuItem) return;
               ev.preventDefault();
               const r = ev.currentTarget.getBoundingClientRect();
               setOverIndex(ev.clientY > r.top + r.height / 2 ? i + 1 : i);
@@ -602,19 +636,19 @@ function NavOrder({ nav, onChange }: { nav: NavEntry[]; onChange(nav: NavEntry[]
             }}
           >
             <span className="emp-nav-order__grip" aria-hidden="true">
-              <IconGrip />
+              {i >= firstMenuItem && <IconGrip />}
             </span>
             <span className="emp-nav-order__label" data-hidden={!e.visible || undefined}>
               {NAV_LABELS[e.id]}
             </span>
-            <button type="button" className="emp-icon-button" aria-label={`Move ${NAV_LABELS[e.id]} up`} disabled={i === 0} onClick={() => onChange(moveNav(nav, e.id, -1))}>
+            <button type="button" className="emp-icon-button" aria-label={`Move ${NAV_LABELS[e.id]} up`} disabled={i <= firstMenuItem} onClick={() => onChange(moveNav(nav, e.id, -1))}>
               <IconChevronUp />
             </button>
             <button
               type="button"
               className="emp-icon-button"
               aria-label={`Move ${NAV_LABELS[e.id]} down`}
-              disabled={i === nav.length - 1}
+              disabled={i < firstMenuItem || i === nav.length - 1}
               onClick={() => onChange(moveNav(nav, e.id, 1))}
             >
               <IconChevron open />
@@ -635,9 +669,11 @@ function NavOrder({ nav, onChange }: { nav: NavEntry[]; onChange(nav: NavEntry[]
 function ThreadsPage() {
   const agents = useWorkspace((s) => s.agents);
   const loadAgents = useWorkspace((s) => s.loadAgents);
+  const mode = useWorkspace((s) => s.settings.coachMode);
+  const web = useWorkspace((s) => s.settings.coachWeb);
   const defaultAgentId = useWorkspace((s) => s.settings.defaultAgentId);
   const update = useWorkspace((s) => s.updateSettings);
-  const usable = (agents.data ?? []).filter((a) => CHAT_HARNESSES.includes(a.harness) && !a.coordinator);
+  const usable = (agents.data ?? []).filter(isThreadAgent);
   const picked = usable.find((a) => a.id === defaultAgentId);
 
   useEffect(() => {
@@ -649,14 +685,37 @@ function ThreadsPage() {
       <CompactionRow />
       <NotificationsRow />
       <ListRow
+        row="coachMode"
+        action={
+          <Segmented
+            label="Prompt Coach"
+            value={mode}
+            options={[["off", "Off"], ["suggest", "Suggest"], ["auto", "Auto"]]}
+            onChange={(coachMode) => update({ coachMode })}
+          />
+        }
+      />
+      <ListRow
+        row="coachWeb"
+        action={
+          <Segmented
+            label="Web research"
+            value={web}
+            disabled={mode === "off"}
+            options={[["off", "Off"], ["whenUseful", "When useful"], ["always", "Always check"]]}
+            onChange={(coachWeb) => update({ coachWeb })}
+          />
+        }
+      />
+      <ListRow
         row="defaultAgent"
         action={
           <Picker
             title="Default agent"
             label={picked?.name ?? "Automatic"}
-            value={defaultAgentId ?? ""}
+            value={picked?.id ?? ""}
             onChange={(id) => update({ defaultAgentId: id || null })}
-            options={[{ id: "", label: "Automatic", detail: "The first agent" }, ...usable.map((a) => ({ id: a.id, label: a.name, detail: a.harness }))]}
+            options={[{ id: "", label: "Automatic", detail: "First available chat agent" }, ...usable.map((a) => ({ id: a.id, label: a.name, detail: a.harness }))]}
           />
         }
       />

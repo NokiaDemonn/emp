@@ -102,12 +102,34 @@ pub mod codes {
 /// Method names. Keep in sync with `packages/protocol/src/methods.ts`.
 pub mod methods {
     pub const HELLO: &str = "hello";
+    /// One stateless review. No thread or message is created.
+    pub const PROMPTS_REVIEW: &str = "prompts.review";
     pub const DOCTOR: &str = "doctor";
     pub const IMPORT_RUN: &str = "import.run";
+    pub const CODE_LOOKUP: &str = "code.lookup";
+    pub const JOBS_LIST: &str = "jobs.list";
+    pub const JOBS_PLAN: &str = "jobs.plan";
+    pub const JOBS_COMPARE: &str = "jobs.compare";
+    pub const JOBS_PREVIEW: &str = "jobs.preview";
+    pub const JOBS_REVIEWED: &str = "jobs.reviewed";
+    pub const JOBS_CHOOSE: &str = "jobs.choose";
+    pub const JOBS_RETRY: &str = "jobs.retry";
+    pub const WORK_RECENT: &str = "work.recent";
+    pub const MEMORY_LIST: &str = "memory.list";
+    pub const MEMORY_PREVIEW: &str = "memory.preview";
+    pub const MEMORY_HISTORY: &str = "memory.history";
+    pub const MEMORY_EDIT: &str = "memory.edit";
     pub const PROJECTS_LIST: &str = "projects.list";
     pub const AGENTS_LIST: &str = "agents.list";
     pub const THREADS_LIST: &str = "threads.list";
+    pub const THREADS_RELATED: &str = "threads.related";
     pub const THREADS_GET: &str = "threads.get";
+    /// `ThreadRenameParams` → `Thread`. Does not modify the harness session.
+    pub const THREADS_RENAME: &str = "threads.rename";
+    /// No params → saved threads, most recently saved first.
+    pub const THREADS_SAVED: &str = "threads.saved";
+    /// `ThreadSaveParams` → updated saved threads.
+    pub const THREADS_SET_SAVED: &str = "threads.setSaved";
     pub const THREADS_TRANSCRIPT: &str = "threads.transcript";
     pub const THREADS_RESUME_COMMAND: &str = "threads.resumeCommand";
     /// `ThreadIdParams` → `ContextUsage | null`.
@@ -191,6 +213,45 @@ pub mod methods {
     pub const SCHEDULES_EXTERNAL: &str = "schedules.external";
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum PromptWeb {
+    Off,
+    WhenUseful,
+    Always,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PromptReviewParams {
+    pub text: String,
+    pub web: PromptWeb,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PromptEdit {
+    pub from: String,
+    pub to: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PromptSource {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PromptReview {
+    pub edit: Option<PromptEdit>,
+    pub lesson: String,
+    pub question: Option<String>,
+    pub source: Option<PromptSource>,
+}
+
 /// Notification names.
 pub mod notifications {
     pub const IMPORT_PROGRESS: &str = "import.progress";
@@ -201,6 +262,12 @@ pub mod notifications {
     pub const TERMINAL_STATE: &str = "terminal.state";
     /// `ThreadEvent`
     pub const THREAD_EVENT: &str = "thread.event";
+    /// `Thread`, after a window or phone renames it or restores its automatic title.
+    pub const THREAD_RENAMED: &str = "thread.renamed";
+    pub const JOBS_CHANGED: &str = "jobs.changed";
+    pub const MEMORY_CHANGED: &str = "memory.changed";
+    /// Ordered thread list after a save or removal in any window or phone.
+    pub const THREADS_SAVED_CHANGED: &str = "threads.savedChanged";
     /// `DaemonSettings`, after any window or phone changes them.
     pub const SETTINGS_CHANGED: &str = "settings.changed";
     /// `ThreadGroup[]`, the full list after any group change.
@@ -301,8 +368,38 @@ pub struct ThreadIdParams {
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
+pub struct ThreadRenameParams {
+    pub thread_id: String,
+    /// Null restores the current automatic title. Omitting the field is an error.
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct ThreadSaveParams {
+    pub thread_id: String,
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct TranscriptAnchor {
+    pub text: String,
+    #[ts(type = "number")]
+    pub at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
 pub struct TranscriptParams {
     pub thread_id: String,
+    /// Start at the matching owner instruction nearest this timestamp, or fall back to the newest page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub anchor: Option<TranscriptAnchor>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub offset: Option<u32>,

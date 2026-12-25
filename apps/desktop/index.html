@@ -2,8 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <!-- maximum-scale=1 stops iOS zooming into inputs on focus; pinch zoom still works. -->
-    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#ffffff" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -15,8 +14,8 @@
     <title>EMP</title>
     <style>
       /* The host page sizes the container; @emp/ui only fills it. */
-      html, body { margin: 0; height: 100%; color-scheme: light; background: #ffffff; overscroll-behavior: none; }
-      #root { height: 100vh; height: 100dvh; }
+      html, body { margin: 0; height: 100%; color-scheme: light; background: #ffffff; overscroll-behavior: none; overflow: hidden; }
+      #root { position: fixed; inset: 0 0 auto; height: 100vh; height: 100dvh; overflow: auto; }
     </style>
   </head>
   <body>

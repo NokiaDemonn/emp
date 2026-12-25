@@ -494,13 +494,16 @@ async fn run(state: &State, s: &Schedule) -> Result<Ran, String> {
     let sent_at = live::turn_clock();
     let thread_id = match &s.thread_id {
         Some(t) => {
-            let p = ThreadSendParams { thread_id: t.clone(), text, attachments: None, mode: Some(SendMode::Prompt), force: None, model: None, context: None };
+            let p = ThreadSendParams { memory: None, thread_id: t.clone(), text, attachments: None, mode: Some(SendMode::Prompt), force: None, model: None, effort: None, context: None };
             live::send(state, p).await.map_err(|e| e.message)?;
             t.clone()
         }
         None => {
             let agent_id = s.agent_id.clone().ok_or("it has no agent")?;
             let p = ThreadStartParams {
+                memory: None,
+                handoff: None,
+                start_id: None,
                 agent_id,
                 text,
                 cwd: s.cwd.clone(),

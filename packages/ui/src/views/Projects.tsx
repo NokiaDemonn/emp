@@ -2,13 +2,17 @@ import { Fragment, useEffect, useState } from "react";
 import type { Project } from "@emp/protocol";
 import { EmptyState, ErrorState, HarnessBadge, LoadingState } from "../components/common";
 import { IconChevron, IconFolder, IconPlus, IconTerminal } from "../components/icons";
-import { cleanTitle, formatBytes, shortPath } from "../lib/format";
+import { threadTitle } from "../store/threadTitles";
+import { formatBytes, shortPath } from "../lib/format";
 import { formatRelative, formatShort } from "../lib/time";
 import { useWorkspace } from "../store/context";
+import { useCompact } from "../components/PhoneSheet";
 import { CHAT_HARNESSES } from "../store/workspace";
 
 /** Every project (a folder that groups threads), plus "New project". */
 export function Projects() {
+  const compact = useCompact();
+  const setDrawer = useWorkspace((s) => s.setDrawerOpen);
   const projects = useWorkspace((s) => s.projects);
   const loadProjects = useWorkspace((s) => s.loadProjects);
   const now = useWorkspace((s) => s.now);
@@ -50,7 +54,7 @@ export function Projects() {
         {projects.status === "error" && <ErrorState message={projects.error ?? "Could not load projects"} onRetry={() => void loadProjects()} />}
         {projects.status === "ready" && list.length === 0 && <EmptyState title="No projects yet" hint="Create one, or import your agents' history from Sources." />}
         {list.length > 0 && (
-          <table className="emp-table">
+          <table className="emp-table emp-projects-table">
             <thead>
               <tr>
                 <th>Project</th>
@@ -84,10 +88,10 @@ export function Projects() {
                         </span>
                       </td>
                       <td className="emp-mono" title={p.rootPath}>
-                        {shortPath(p.rootPath, 56)}
+                        {compact ? p.rootPath : shortPath(p.rootPath, 56)}
                       </td>
                       <td className="emp-cell-num">
-                        {p.threadCount}
+                        {p.threadCount}{compact && (p.threadCount === 1 ? " thread" : " threads")}
                         {p.automatedCount > 0 && <span className="emp-count"> +{p.automatedCount} auto</span>}
                       </td>
                       <td>{p.lastActivityAt ? formatRelative(p.lastActivityAt, now) : "—"}</td>
@@ -99,6 +103,7 @@ export function Projects() {
                           onClick={() => {
                             setSidebarTab("threads");
                             selectProject(p.id);
+                            if (compact) setDrawer(true);
                           }}
                         >
                           Threads
@@ -194,6 +199,7 @@ function NewProjectForm({ onDone }: { onDone(): void }) {
 /** What's inside a project: its threads, the agents that work there, and the folder's top level. */
 function ProjectDetail({ project: p }: { project: Project }) {
   const threads = useWorkspace((s) => s.projectThreads[p.id]);
+  const edits = useWorkspace((s) => s.titleEdits);
   const files = useWorkspace((s) => s.projectFiles[p.id]);
   const load = useWorkspace((s) => s.loadProjectDetail);
   const agents = useWorkspace((s) => s.agents.data);
@@ -202,7 +208,6 @@ function ProjectDetail({ project: p }: { project: Project }) {
   const openThread = useWorkspace((s) => s.openThread);
   const selectProject = useWorkspace((s) => s.selectProject);
   const setSidebarTab = useWorkspace((s) => s.setSidebarTab);
-  const setAgent = useWorkspace((s) => s.setNewThreadAgent);
   const setProject = useWorkspace((s) => s.setNewThreadProject);
   const openNew = useWorkspace((s) => s.setNewThreadOpen);
   const runInTerminal = useWorkspace((s) => s.runInTerminal);
@@ -230,9 +235,9 @@ function ProjectDetail({ project: p }: { project: Project }) {
             const status = live[t.id]?.status;
             return (
               <li key={t.id}>
-                <button type="button" className="emp-project-item" onClick={() => void openThread(t.id)} title={cleanTitle(t.title)}>
+                <button type="button" className="emp-project-item" onClick={() => void openThread(t.id)} title={threadTitle(t, edits)}>
                   <HarnessBadge harness={t.harness} />
-                  <span className="emp-project-item__label emp-truncate">{cleanTitle(t.title)}</span>
+                  <span className="emp-project-item__label emp-truncate">{threadTitle(t, edits)}</span>
                   {status && status !== "idle" && <span className="emp-project-item__live">{status}</span>}
                   <span className="emp-project-item__meta">{formatShort(t.updatedAt, now)}</span>
                 </button>
@@ -269,9 +274,8 @@ function ProjectDetail({ project: p }: { project: Project }) {
                 disabled={!CHAT_HARNESSES.includes(a.harness)}
                 title={`New thread with ${a.name} in ${p.name}`}
                 onClick={() => {
-                  setAgent(a.id);
                   setProject(p.id);
-                  openNew(true);
+                  openNew(true, a.id);
                 }}
               >
                 <span className="emp-project-item__label emp-truncate">{a.name}</span>

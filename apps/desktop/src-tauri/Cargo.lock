@@ -871,12 +871,16 @@ checksum = "4ef6b89e5b37196644d8796de5268852ff179b44e96276cf4290264843743bb7"
 name = "emp-desktop"
 version = "0.1.0"
 dependencies = [
+ "block2",
+ "cc",
  "libc",
+ "objc2-app-kit",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-notification",
+ "tokio",
 ]
 
 [[package]]

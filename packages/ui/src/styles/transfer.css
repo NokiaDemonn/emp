@@ -1,0 +1,43 @@
+.emp-root .emp-thread-dialog:has(.emp-transfer) { width: calc(var(--emp-layout-sidebar) * 2 + var(--emp-spacing-7)); }
+.emp-root .emp-transfer { display: flex; flex-direction: column; gap: var(--emp-spacing-3); font-size: var(--emp-type-size-sm); }
+.emp-root .emp-transfer-modes { display: flex; gap: var(--emp-spacing-1); }
+.emp-root .emp-transfer-modes .emp-button { flex: 1; }
+.emp-root .emp-transfer-modes .emp-button[aria-pressed="true"] {
+  color: var(--emp-color-strong);
+  background: var(--emp-color-selected);
+  border-color: var(--emp-color-accent);
+}
+.emp-root .emp-transfer > label { display: grid; gap: var(--emp-spacing-1); }
+.emp-root .emp-transfer .emp-input, .emp-root .emp-transfer .emp-select { min-width: 0; width: 100%; max-width: 100%; }
+.emp-root .emp-transfer textarea.emp-input { min-height: var(--emp-spacing-7); height: auto; resize: vertical; line-height: var(--emp-type-line-height-prose); }
+.emp-root .emp-transfer textarea[rows="10"] { min-height: var(--emp-layout-field); }
+.emp-root .emp-transfer p { margin: 0; color: var(--emp-color-secondary); overflow-wrap: anywhere; line-height: var(--emp-type-line-height-prose); }
+.emp-root .emp-transfer-list { overflow: auto; max-height: calc(var(--emp-spacing-7) * 3); }
+.emp-root .emp-transfer-list label { padding-block: var(--emp-spacing-2); display: flex; gap: var(--emp-spacing-2); align-items: flex-start; border-top: 1px solid var(--emp-color-line); cursor: pointer; }
+.emp-root .emp-transfer-list input { flex: none; accent-color: var(--emp-color-accent); }
+.emp-root .emp-transfer-list span { color: var(--emp-color-secondary); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; overflow: hidden; }
+.emp-root .emp-transfer-list strong { display: block; color: var(--emp-color-text); font-weight: var(--emp-type-weight-medium); }
+.emp-root .emp-transfer [role="alert"] { color: var(--emp-color-error); }
+.emp-root .emp-transfer .emp-memory__actions span { margin-right: auto; }
+
+.emp-root .emp-transfer-related {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--emp-spacing-2);
+  max-height: calc(var(--emp-spacing-7) * 2);
+  overflow-y: auto;
+}
+.emp-root .emp-transfer-related .emp-link { text-align: start; }
+.emp-root .emp-handoff-origin {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-3);
+  padding: var(--emp-spacing-2) var(--emp-spacing-3);
+  font-size: var(--emp-type-size-sm);
+  color: var(--emp-color-secondary);
+  border-bottom: 1px solid var(--emp-color-line);
+}
+.emp-root .emp-handoff-origin button { flex: none; margin-inline-start: auto; }
+
+.emp-root .emp-transfer label.emp-transfer-option { display: flex; align-items: center; gap: var(--emp-spacing-2); cursor: pointer; }
+.emp-root .emp-transfer-evidence { white-space: pre-wrap; overflow: auto; max-height: var(--emp-layout-field); padding-block-start: var(--emp-spacing-2); }

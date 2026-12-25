@@ -32,17 +32,17 @@
 }
 
 /* Settings → Layout. Zones are placed explicitly so the layout editor's veils can share their cells. */
-.emp-root > .emp-sidebar {
+.emp-root .emp-sidebar {
   grid-row: 1;
   grid-column: 1;
 }
 
-.emp-root > .emp-main {
+.emp-root .emp-main {
   grid-row: 1;
   grid-column: 2;
 }
 
-.emp-root > .emp-statusbar {
+.emp-root .emp-statusbar {
   grid-row: 2;
 }
 
@@ -50,12 +50,12 @@
   grid-template-columns: minmax(0, 1fr) calc(var(--emp-layout-sidebar) * var(--emp-sidebar-scale, 1));
 }
 
-.emp-root[data-sidebar="right"] > .emp-sidebar {
+.emp-root[data-sidebar="right"] .emp-sidebar {
   grid-row: 1;
   grid-column: 2;
 }
 
-.emp-root[data-sidebar="right"] > .emp-main {
+.emp-root[data-sidebar="right"] .emp-main {
   grid-row: 1;
   grid-column: 1;
 }
@@ -151,6 +151,23 @@
 .emp-root .emp-icon {
   flex: none;
   display: block;
+}
+
+/* The particle sphere fills about two thirds of the canvas. Let its halo
+   extend into the surrounding gap without moving the other icons or text. */
+.emp-root .emp-suki-orb {
+  display: block;
+  flex: none;
+  width: var(--emp-spacing-5);
+  height: var(--emp-spacing-5);
+  margin: calc(-1 * var(--emp-spacing-1));
+}
+
+.emp-root .emp-list-row__inline .emp-suki-orb,
+.emp-root .emp-agent__head .emp-suki-orb {
+  width: var(--emp-spacing-7);
+  height: var(--emp-spacing-7);
+  margin: calc(-1 * (var(--emp-spacing-1) + var(--emp-spacing-2)) / 2);
 }
 
 .emp-root * {
@@ -646,17 +663,24 @@
 
 .emp-root .emp-brand {
   color: var(--emp-color-accent);
-  font-family: var(--emp-type-family-display);
-  font-size: var(--emp-type-size-xl);
-  font-weight: var(--emp-type-weight-regular);
-  letter-spacing: var(--emp-type-tracking-wide);
-  line-height: 1;
 }
 
-/* Underline tabs (sidebar Threads / Agents). */
+.emp-root .emp-brand svg {
+  display: block;
+  height: var(--emp-type-size-xl);
+  width: auto;
+}
+
+/* Underline tabs (sidebar Threads / Saved / Agents). */
 .emp-root .emp-tabs {
   display: flex;
   padding: 0;
+}
+
+.emp-root .emp-tabs--sidebar .emp-tab {
+  flex: 1;
+  padding-inline: var(--emp-spacing-1);
+  text-align: center;
 }
 
 .emp-root .emp-tab {
@@ -865,15 +889,19 @@
   background: var(--emp-color-hover);
 }
 
-/* Hermes's current-chat band: accent mixed over a little ink, title at full ink. */
+/* The current conversation follows the owner's Highlight colour at full strength. */
+.emp-root { --emp-selection-ink: var(--emp-color-on-accent); }
+.emp-root[data-light-accent] { --emp-selection-ink: var(--emp-color-strong); }
+.emp-root[data-tone="dark"][data-light-accent] { --emp-selection-ink: var(--emp-color-on-send); }
+
 .emp-root .emp-sb-row[aria-selected="true"],
 .emp-root .emp-sb-row[aria-current="true"] {
-  background: color-mix(in srgb, var(--emp-color-accent) 8%, color-mix(in srgb, var(--emp-color-strong) 5%, transparent));
-  color: var(--emp-color-strong);
+  background: var(--emp-color-accent);
+  color: var(--emp-selection-ink);
   font-weight: var(--emp-type-weight-medium);
 }
 
-.emp-root .emp-sb-row[data-working] {
+.emp-root .emp-sb-row[data-working]:not([aria-selected="true"]):not([aria-current="true"]) {
   color: var(--emp-color-strong);
 }
 
@@ -916,6 +944,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.emp-root .emp-sb-row__time[data-draft],
+.emp-root .emp-tabbar__draft {
+  color: var(--emp-color-accent);
+  font-size: var(--emp-type-size-xs);
+  font-weight: var(--emp-type-weight-medium);
+  text-transform: none;
+  letter-spacing: normal;
+}
+
 .emp-root .emp-sb-row--agent .emp-harness {
   font-size: var(--emp-type-size-label);
 }
@@ -945,6 +982,16 @@
 
 .emp-root .emp-sb-bullet[data-status="failed"] {
   background: var(--emp-color-failed);
+}
+
+.emp-root .emp-sb-row:is([aria-selected="true"], [aria-current="true"]) :is(.emp-sb-row__time, .emp-sb-sub, .emp-rowmenu__button) {
+  color: inherit;
+}
+.emp-root .emp-sb-row:is([aria-selected="true"], [aria-current="true"]) .emp-sb-bullet {
+  background: currentColor;
+}
+.emp-root .emp-sb-scroll:focus-visible .emp-sb-row[data-active]:is([aria-selected="true"], [aria-current="true"]) {
+  box-shadow: inset 0 0 0 1px var(--emp-selection-ink);
 }
 
 .emp-root .emp-sb-note {
@@ -1333,6 +1380,10 @@
   color: var(--emp-color-faint);
 }
 
+.emp-root .emp-msg[data-streaming] .emp-collapsible__preview {
+  color: var(--emp-color-secondary);
+}
+
 .emp-root .emp-msg[data-kind="toolCall"] .emp-collapsible__preview,
 .emp-root .emp-msg[data-kind="toolResult"] .emp-collapsible__preview {
   font-family: var(--emp-type-family-mono);
@@ -1408,6 +1459,12 @@
   animation: emp-pulse calc(var(--emp-motion-base) * 3) var(--emp-motion-ease) infinite alternate;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .emp-root .emp-working__dots > span {
+    animation: none;
+  }
+}
+
 .emp-root .emp-working__dots > span:nth-child(2) {
   animation-delay: var(--emp-motion-fast);
 }
@@ -1438,17 +1495,40 @@
   border-color: var(--emp-color-accent);
 }
 
-.emp-root .emp-composer__row {
+/* Banners can stack up above a reply. Scroll those first, keeping the
+   message, controls and part of the conversation visible in a short pane. */
+.emp-root:not([data-compact]) .emp-detail { container-type: size; }
+.emp-root:not([data-compact]) .emp-detail > .emp-composer:has(.emp-composer__updates) {
+  flex-shrink: 1;
+  max-height: 82%;
+}
+.emp-root .emp-composer__updates { display: contents; }
+.emp-root:not([data-compact]) .emp-composer__updates:not(:empty) {
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
   gap: var(--emp-spacing-2);
-  min-height: calc(var(--emp-spacing-6) + var(--emp-spacing-1) * 1.75);
-  padding: calc(var(--emp-spacing-1) * 1.25) var(--emp-spacing-2) calc(var(--emp-spacing-1) * 1.25) var(--emp-spacing-4);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.emp-root .emp-composer__updates > * { flex-shrink: 0; }
+.emp-root:not([data-compact]) .emp-detail .emp-composer__row .emp-composer__input {
+  max-height: min(calc(var(--emp-spacing-7) * 5), 35cqh);
+}
+.emp-root:not([data-compact]) .emp-detail .emp-composer__card .emp-attachments {
+  max-height: max(var(--emp-spacing-7), 16cqh);
+  overflow-y: auto;
+}
+.emp-root:not([data-compact]) .emp-detail .emp-composer__card .emp-coach {
+  max-height: min(calc(var(--emp-spacing-7) * 5), 25cqh);
 }
 
-.emp-root .emp-composer__plus {
-  align-self: center;
-  margin-left: calc(var(--emp-spacing-2) * -1);
+/* The draft gets its own line. A long model or a microphone must never
+   reserve a column beside every line of the message. */
+.emp-root .emp-composer__row {
+  display: flex;
+  flex-wrap: wrap;
+  padding: var(--emp-spacing-2);
 }
 
 .emp-root .emp-composer__input {
@@ -1467,12 +1547,40 @@
   line-height: var(--emp-type-line-height-prose);
 }
 
-.emp-root .emp-composer__controls {
+.emp-root:not([data-compact]) .emp-composer__row .emp-composer__input {
+  flex: 1 0 100%;
+  width: 100%;
+  margin: 0;
+  padding: var(--emp-spacing-1) var(--emp-spacing-2) var(--emp-spacing-2);
+}
+
+.emp-root .emp-composer__controls,
+.emp-root .emp-composer__choices,
+.emp-root .emp-composer__actions {
   display: flex;
   align-items: center;
-  flex: none;
-  gap: var(--emp-spacing-3);
+  min-width: 0;
+  gap: var(--emp-spacing-2);
   min-height: calc(var(--emp-spacing-6) - var(--emp-spacing-1) / 2);
+}
+
+.emp-root .emp-composer__controls {
+  flex-wrap: wrap;
+  width: 100%;
+  row-gap: 0;
+}
+
+/* Keep the pickers together, with room for the send buttons to wrap below. */
+.emp-root .emp-composer__choices { flex: 1 1 var(--emp-layout-field); }
+.emp-root .emp-composer__choices:empty { display: none; }
+.emp-root .emp-composer__actions { margin-left: auto; }
+.emp-root .emp-composer__controls .emp-picker { min-width: 0; }
+.emp-root:not([data-compact]) .emp-composer__controls .emp-picker__button {
+  max-width: min(100%, var(--emp-layout-field) * .9);
+}
+.emp-root:not([data-compact]) .emp-composer__controls .emp-menu {
+  left: 0;
+  right: auto;
 }
 
 .emp-root .emp-composer__model {
@@ -1638,9 +1746,35 @@
   background: var(--emp-color-hover);
 }
 
-.emp-root .emp-menu__item[aria-selected="true"] {
+.emp-root .emp-menu__item[aria-selected="true"],
+.emp-root .emp-menu__item[aria-pressed="true"] {
   background: var(--emp-color-selected);
 }
+
+.emp-root:not([data-compact]) .emp-menu[data-defaults] {
+  width: calc(var(--emp-layout-field) + var(--emp-spacing-7) * 3);
+  border: 1px solid var(--emp-color-line);
+}
+
+.emp-root .emp-menu__choice {
+  display: flex;
+  gap: var(--emp-spacing-1);
+  align-items: center;
+}
+
+.emp-root .emp-menu__choice .emp-menu__item { flex: 1; }
+
+.emp-root .emp-menu__default {
+  min-width: calc(var(--emp-spacing-7) + var(--emp-spacing-6));
+  padding: var(--emp-spacing-2);
+  font-size: var(--emp-type-size-sm);
+  color: var(--emp-color-secondary);
+  border-radius: var(--emp-radius-small);
+  white-space: nowrap;
+}
+
+.emp-root .emp-menu__default:hover { background: var(--emp-color-hover); color: var(--emp-color-strong); }
+.emp-root .emp-menu__default[aria-pressed="true"] { color: var(--emp-color-accent); }
 
 .emp-root .emp-menu__label {
   max-width: 100%;
@@ -1667,22 +1801,37 @@
   flex: 1;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: var(--emp-spacing-4);
   min-height: 0;
-  padding: var(--emp-spacing-6);
-  overflow: hidden;
+  padding: var(--emp-spacing-4) var(--emp-spacing-6);
+  overflow: auto;
   text-align: center;
+  container-type: size;
+}
+
+.emp-root .emp-new__hero > :first-child {
+  margin-top: auto;
+}
+
+.emp-root .emp-new__hero > :last-child {
+  margin-bottom: auto;
+}
+
+.emp-root .emp-new .emp-composer[hidden] {
+  display: none;
 }
 
 .emp-root .emp-wordmark {
   color: var(--emp-color-accent);
-  font-family: var(--emp-type-family-display);
-  font-size: var(--emp-type-size-display);
-  font-weight: var(--emp-type-weight-regular);
-  letter-spacing: 0;
-  line-height: 0.85;
+  /* Leave room for the tagline and buttons when the draft grows. */
+  width: min(100%, calc(min(var(--emp-type-size-display), 36cqi, max(var(--emp-spacing-7), 100cqb - var(--emp-spacing-7) * 2)) * 2917 / 999));
   user-select: none;
+}
+
+.emp-root .emp-wordmark svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .emp-root .emp-new__tagline {
@@ -3437,154 +3586,6 @@
   box-shadow: inset 0 0 0 1px var(--emp-color-line-strong);
 }
 
-/* ---- Phone layout (data-compact: the workspace is narrower than 720px) ---- */
-.emp-root .emp-tabbar__menu {
-  display: none;
-}
-
-.emp-root[data-compact] {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
-}
-
-.emp-root[data-compact] > .emp-main,
-.emp-root[data-compact][data-sidebar="right"] > .emp-main {
-  grid-row: 1;
-  grid-column: 1;
-}
-
-.emp-root[data-compact] > .emp-sidebar {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 45;
-  width: min(85%, calc(var(--emp-layout-sidebar) * 1.25));
-  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
-  transform: translateX(-100%);
-  transition: transform var(--emp-motion-base) var(--emp-motion-ease);
-}
-
-.emp-root[data-compact][data-sidebar="right"] > .emp-sidebar {
-  right: 0;
-  left: auto;
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0;
-  transform: translateX(100%);
-}
-
-.emp-root[data-compact][data-drawer] > .emp-sidebar {
-  box-shadow: var(--emp-shadow-popover);
-  transform: none;
-}
-
-.emp-root .emp-drawer-scrim {
-  position: absolute;
-  inset: 0;
-  z-index: 44;
-  border: 0;
-  background: var(--emp-scrim, color-mix(in srgb, var(--emp-color-strong) 22%, transparent));
-  animation: emp-fade-in var(--emp-motion-fast) var(--emp-motion-ease);
-}
-
-.emp-root[data-compact] .emp-tabbar__menu {
-  display: inline-flex;
-  align-self: center;
-  margin: 0 var(--emp-spacing-1);
-}
-
-.emp-root[data-compact] .emp-keys,
-.emp-root[data-compact] .emp-sb-resize,
-.emp-root[data-compact] .emp-tabbar__app [aria-label="Layout editor"],
-.emp-root[data-compact] .emp-tabbar__app [aria-label="Swap sidebar sides"] {
-  display: none;
-}
-
-.emp-root[data-compact] .emp-wordmark {
-  font-size: calc(var(--emp-type-size-display) * 0.5);
-}
-
-.emp-root[data-compact] .emp-transcript__inner {
-  padding: var(--emp-spacing-3) var(--emp-spacing-3) var(--emp-spacing-5);
-}
-
-/* Phone composer: the message on its own line, pickers and send underneath. */
-.emp-root[data-compact] .emp-composer__row {
-  flex-wrap: wrap;
-  row-gap: 0;
-}
-
-.emp-root[data-compact] .emp-composer__input {
-  flex: 1 1 calc(100% - var(--emp-spacing-6));
-}
-
-.emp-root[data-compact] .emp-composer__controls {
-  flex: 1 0 100%;
-  justify-content: flex-end;
-}
-
-.emp-root[data-compact] .emp-composer {
-  padding: var(--emp-spacing-2) var(--emp-spacing-2) calc(var(--emp-spacing-2) + env(safe-area-inset-bottom));
-}
-
-.emp-root[data-compact] .emp-page__body {
-  overflow-x: auto;
-}
-
-.emp-root[data-compact] .emp-project-detail {
-  grid-template-columns: minmax(0, 1fr);
-  padding-left: 0;
-}
-
-/* Settings as a full sheet: the rail becomes a scrolling row of sections. */
-.emp-root[data-compact] .emp-overlay {
-  padding: calc(env(safe-area-inset-top) + var(--emp-spacing-5)) var(--emp-spacing-2) calc(env(safe-area-inset-bottom) + var(--emp-spacing-2));
-}
-
-.emp-root[data-compact] .emp-overlay__split {
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.emp-root[data-compact] .emp-overlay__rail {
-  flex-direction: row;
-  padding: var(--emp-spacing-5) var(--emp-spacing-2) var(--emp-spacing-2);
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-.emp-root[data-compact] .emp-rail-item {
-  width: auto;
-}
-
-.emp-root[data-compact] .emp-rail-item[data-nested] {
-  padding-left: var(--emp-spacing-2);
-}
-
-.emp-root[data-compact] .emp-overlay__gap,
-.emp-root[data-compact] .emp-overlay__rail > .emp-row__spacer,
-.emp-root[data-compact] .emp-overlay__rail-footer {
-  display: none;
-}
-
-.emp-root[data-compact] .emp-overlay__main {
-  padding: var(--emp-spacing-3);
-}
-
-.emp-root[data-compact] .emp-list-row {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.emp-root[data-compact] .emp-list-row__action {
-  justify-content: flex-start;
-}
-
-.emp-root[data-compact] .emp-wheel,
-.emp-root[data-compact] .emp-pair {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
 /* ---- Settings → Phone ---- */
 .emp-root .emp-phone-state {
   display: flex;
@@ -3794,6 +3795,16 @@
   box-shadow: var(--emp-shadow-popover);
   cursor: default;
   animation: emp-fade-in var(--emp-motion-fast) var(--emp-motion-ease);
+}
+
+.emp-root .emp-sb-row__menu .emp-rowmenu__panel {
+  max-width: calc(var(--emp-layout-sidebar) * var(--emp-sidebar-scale, 1) - var(--emp-spacing-6));
+  max-height: min(calc(var(--emp-spacing-7) * 6), var(--emp-menu-space, var(--emp-layout-list)));
+}
+
+.emp-root .emp-rowmenu__panel[data-above] {
+  top: auto;
+  bottom: calc(100% + var(--emp-spacing-1));
 }
 
 .emp-root .emp-rowmenu__heading {
@@ -4216,9 +4227,11 @@
   place-items: center;
   width: var(--emp-spacing-5);
   height: var(--emp-spacing-5);
-  border-radius: var(--emp-radius-large);
-  background: var(--emp-color-accent);
-  color: var(--emp-color-on-accent);
+}
+
+.emp-root .emp-suki__mark .emp-suki-orb {
+  width: var(--emp-spacing-6);
+  height: var(--emp-spacing-6);
 }
 
 .emp-root .emp-suki__title {
@@ -4265,19 +4278,20 @@
   margin: 0;
 }
 
-.emp-root .emp-suki__face {
+.emp-root .emp-suki__face,
+.emp-root .emp-welcome__face {
   display: grid;
+  flex: none;
   place-items: center;
-  width: var(--emp-spacing-6);
-  height: var(--emp-spacing-6);
-  border-radius: var(--emp-radius-large);
-  background: var(--emp-color-accent);
-  color: var(--emp-color-on-accent);
+  width: var(--emp-spacing-7);
+  height: var(--emp-spacing-7);
 }
 
-.emp-root .emp-suki__face .emp-icon {
-  width: var(--emp-spacing-5);
-  height: var(--emp-spacing-5);
+.emp-root .emp-suki__face .emp-suki-orb,
+.emp-root .emp-welcome__face .emp-suki-orb {
+  width: calc(var(--emp-spacing-7) * 1.5);
+  height: calc(var(--emp-spacing-7) * 1.5);
+  margin: calc(-1 * var(--emp-spacing-3));
 }
 
 .emp-root .emp-suki__suggestions {
@@ -4394,14 +4408,6 @@
 
 .emp-root .emp-suki__composer {
   margin: 0;
-}
-
-.emp-root[data-compact] .emp-suki {
-  top: 0;
-  z-index: 46;
-  width: 100%;
-  border-left: 0;
-  padding-bottom: env(safe-area-inset-bottom);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -4791,20 +4797,6 @@
   color: var(--emp-color-on-accent);
 }
 
-.emp-root[data-compact] .emp-sched__when {
-  align-items: flex-start;
-  min-width: 0;
-}
-
-.emp-root[data-compact] .emp-sched__actions {
-  flex-basis: 100%;
-  padding-left: calc(var(--emp-spacing-3) * 2);
-}
-
-.emp-root[data-compact] .emp-sched__error {
-  padding-left: 0;
-}
-
 /* ---- Markdown replies (spacing as in Hermes's chat) ------------------------------------- */
 
 .emp-root .emp-md {
@@ -4929,11 +4921,23 @@
 .emp-root .emp-md__link {
   color: var(--emp-color-accent);
   text-decoration: none;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
-.emp-root a.emp-md__link:hover {
+.emp-root .emp-md__link .emp-md__code-inline {
+  color: inherit;
+}
+
+.emp-root .emp-md__link:hover,
+.emp-root .emp-md__link:focus-visible {
   text-decoration: underline;
   text-underline-offset: calc(var(--emp-spacing-1) / 2);
+}
+
+.emp-root .emp-md__link-error {
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
 }
 
 .emp-root .emp-md__raw {
@@ -5072,15 +5076,6 @@
 
 .emp-root .emp-drop > span {
   position: relative;
-}
-
-.emp-root .emp-composer__row > .emp-composer__attach:first-child {
-  align-self: center;
-  margin-left: calc(var(--emp-spacing-2) * -1);
-}
-
-.emp-root .emp-composer__controls > .emp-composer__attach {
-  align-self: center;
 }
 
 .emp-root .emp-attachments {
@@ -5316,6 +5311,8 @@
 
 .emp-root .emp-sb-row[data-depth] {
   padding-left: calc(var(--emp-spacing-2) + var(--emp-spacing-1) / 2 + var(--emp-spacing-4));
+}
+.emp-root .emp-sb-row[data-depth]:not([aria-selected="true"]) {
   color: var(--emp-color-muted);
 }
 
@@ -5359,3 +5356,245 @@
     transition: none;
   }
 }
+
+/* Suki setup and the shared history picker. */
+.emp-root .emp-welcome .emp-page__body {
+  display: flex;
+  flex-direction: column;
+  padding-block: var(--emp-spacing-5);
+}
+
+.emp-root .emp-welcome__content {
+  width: min(100%, calc(var(--emp-layout-field) * 3));
+  margin: auto;
+}
+
+.emp-root .emp-welcome__head,
+.emp-root .emp-setup-row,
+.emp-root .emp-new__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-2);
+  min-width: 0;
+}
+
+.emp-root .emp-welcome__head {
+  gap: var(--emp-spacing-4);
+}
+
+.emp-root .emp-welcome__head h1 {
+  font-size: calc(var(--emp-type-size-xl) + var(--emp-spacing-2));
+  font-weight: var(--emp-type-weight-strong);
+  letter-spacing: var(--emp-type-tracking-tight);
+  line-height: var(--emp-type-line-height-tight);
+}
+
+.emp-root .emp-welcome__model {
+  padding-block: var(--emp-spacing-5);
+  margin-bottom: var(--emp-spacing-4);
+  border-bottom: 1px solid var(--emp-color-line-strong);
+}
+
+.emp-root .emp-setup-row {
+  flex-wrap: wrap;
+}
+
+.emp-root .emp-setup-row .emp-select {
+  flex: 1 1 var(--emp-layout-field);
+  min-width: 0;
+  height: var(--emp-spacing-6);
+  font-size: var(--emp-type-size-md);
+}
+
+.emp-root .emp-welcome p,
+.emp-root .emp-history p {
+  margin-top: var(--emp-spacing-1);
+  color: var(--emp-color-secondary);
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.emp-root .emp-history {
+  max-width: var(--emp-layout-content);
+  margin-bottom: var(--emp-spacing-6);
+}
+
+.emp-root .emp-welcome .emp-history {
+  margin-bottom: 0;
+}
+
+.emp-root .emp-history .emp-heading {
+  font-size: var(--emp-type-size-lg);
+}
+
+.emp-root .emp-source-list {
+  margin-block: var(--emp-spacing-4);
+}
+
+.emp-root .emp-source-list__summary {
+  padding-bottom: var(--emp-spacing-2);
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
+}
+
+.emp-root .emp-source {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--emp-spacing-3);
+  padding: var(--emp-spacing-3) var(--emp-spacing-2);
+  border-top: 1px solid var(--emp-color-line);
+  cursor: pointer;
+  transition: background var(--emp-motion-fast) var(--emp-motion-ease);
+}
+
+.emp-root .emp-source:last-child {
+  border-bottom: 1px solid var(--emp-color-line);
+}
+
+.emp-root .emp-source:hover:not([data-missing]),
+.emp-root .emp-source:focus-within {
+  background: var(--emp-color-hover);
+}
+
+.emp-root .emp-source input {
+  margin: 0;
+  width: var(--emp-spacing-4);
+  height: var(--emp-spacing-4);
+  accent-color: var(--emp-color-accent);
+  cursor: inherit;
+}
+
+.emp-root .emp-source[data-missing] {
+  color: var(--emp-color-muted);
+  cursor: default;
+}
+
+.emp-root .emp-source__identity,
+.emp-root .emp-source__status {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.emp-root .emp-source__identity strong,
+.emp-root .emp-welcome__model strong {
+  font-weight: var(--emp-type-weight-medium);
+}
+
+.emp-root .emp-source__identity .emp-mono,
+.emp-root .emp-source__status,
+.emp-root .emp-import-details {
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
+}
+
+.emp-root .emp-source__status {
+  text-align: right;
+}
+
+.emp-root .emp-history__actions {
+  justify-content: flex-end;
+  margin-top: var(--emp-spacing-4);
+}
+
+.emp-root .emp-history__actions .emp-button,
+.emp-root .emp-new__actions .emp-button {
+  height: var(--emp-spacing-6);
+  font-size: var(--emp-type-size-md);
+}
+
+.emp-root .emp-new__actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.emp-root .emp-new__actions .emp-button:hover {
+  border-color: var(--emp-color-composer-line);
+  background: var(--emp-color-hover);
+}
+
+.emp-root .emp-new__actions .emp-button:hover .emp-icon {
+  color: var(--emp-color-accent);
+}
+
+.emp-root .emp-source-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.emp-root .emp-import-details summary {
+  cursor: pointer;
+  padding-block: var(--emp-spacing-2);
+}
+
+/* Dictation shares the composer. Keep enough space for the text next to long model names. */
+.emp-root .emp-icon-button.emp-mic {
+  color: var(--emp-color-secondary);
+  border-radius: var(--emp-radius-full);
+}
+.emp-root .emp-icon-button.emp-mic[aria-pressed="true"] {
+  color: var(--emp-color-accent);
+  background: var(--emp-color-accent-soft);
+}
+.emp-root .emp-dictation {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-3);
+  padding: var(--emp-spacing-2) var(--emp-spacing-3);
+  border-bottom: 1px solid var(--emp-color-line);
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
+}
+.emp-root .emp-dictation > span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.emp-root .emp-dictation > [role="status"]::before {
+  display: inline-block;
+  content: "";
+  width: var(--emp-spacing-2);
+  height: var(--emp-spacing-2);
+  margin-right: var(--emp-spacing-2);
+  background: var(--emp-color-accent);
+  border-radius: var(--emp-radius-full);
+}
+.emp-root .emp-dictation > [role="alert"] { color: var(--emp-color-error); }
+
+/* Prompt Coach lives in the draft, above the input and outside the transcript. */
+.emp-root .emp-icon-button.emp-review {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--emp-spacing-1);
+  padding: 0 var(--emp-spacing-1);
+  width: auto;
+  font-size: var(--emp-type-size-sm);
+  font-weight: var(--emp-type-weight-medium);
+}
+.emp-root .emp-review:not(:disabled) { color: var(--emp-color-secondary); }
+.emp-root .emp-review[data-on] { color: var(--emp-color-accent); }
+.emp-root .emp-coach {
+  color: var(--emp-color-secondary);
+  font-size: var(--emp-type-size-sm);
+  line-height: var(--emp-type-line-height-prose);
+  padding: var(--emp-spacing-2) var(--emp-spacing-3);
+  border-bottom: 1px solid var(--emp-color-line);
+  overflow: auto;
+  max-height: calc(var(--emp-spacing-7) * 5);
+  overflow-wrap: anywhere;
+}
+.emp-root .emp-coach__row, .emp-root .emp-coach__actions, .emp-root .emp-coach__lesson {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-2) var(--emp-spacing-3);
+  flex-wrap: wrap;
+}
+.emp-root .emp-coach__text { flex: 1 1 var(--emp-layout-field); min-width: 0; }
+.emp-root .emp-coach del { color: var(--emp-color-muted); }
+.emp-root .emp-coach ins { text-decoration: none; color: var(--emp-color-accent); font-weight: var(--emp-type-weight-medium); }
+.emp-root .emp-coach__lesson { margin-top: var(--emp-spacing-2); }
+.emp-root .emp-coach__lesson button { white-space: normal; text-align: left; }
+.emp-root[data-compact] .emp-review span { display: none; }
+.emp-root[data-compact] .emp-coach__actions .emp-link { min-height: var(--emp-spacing-6); }

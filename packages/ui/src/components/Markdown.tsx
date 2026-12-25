@@ -1,6 +1,11 @@
-import { Fragment, memo, useMemo, useState, type ReactNode } from "react";
+import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { Lexer, type Token, type Tokens } from "marked";
-import { useHost } from "../store/context";
+import { fileLinkPath } from "../lib/fileLink";
+import { filePreview, signIn, webPreview } from "../preview/model";
+import { useHost, useWorkspaceStore } from "../store/context";
+
+/** Each transcript resolves relative links from its own thread, including in Suki. */
+export const MarkdownDirectory = createContext<string | null>(null);
 
 /**
  * Agent replies as Markdown (GFM: headings, lists, tasks, tables, code, quotes, links).
@@ -131,58 +136,80 @@ function Block({ token: t }: { token: Token }): ReactNode {
   }
 }
 
-function Inline({ tokens }: { tokens: Token[] | undefined }) {
+function Inline({ tokens, links = true }: { tokens: Token[] | undefined; links?: boolean }) {
   if (!tokens) return null;
   return (
     <>
       {tokens.map((t, i) => (
-        <Fragment key={i}>{inline(t)}</Fragment>
+        <Fragment key={i}>{inline(t, links)}</Fragment>
       ))}
     </>
   );
 }
 
-function inline(t: Token): ReactNode {
+// Replies often put a live dev URL in backticks or omit its protocol. Leave
+// prose, commands and the labels of existing links alone.
+function localLinks(text: string): ReactNode {
+  if (!text.includes(":")) return text;
+  const matches = /(?:localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):\d{1,5}(?![\w:])(?:[/?#][^\s<>"']*)?/gi;
+  let offset = 0;
+  const parts: ReactNode[] = [];
+  for (const m of text.matchAll(matches)) {
+    if (m.index > 0 && /[\w./:@-]/.test(text[m.index - 1]!)) continue;
+    const href = m[0].replace(/[.,;:!?)\]}]+$/, "");
+    if (!webPreview(href)) continue;
+    parts.push(text.slice(offset, m.index), <ExternalLink key={m.index} href={href}>{href}</ExternalLink>);
+    offset = m.index + href.length;
+  }
+  return offset ? [...parts, text.slice(offset)] : text;
+}
+
+function inline(t: Token, links: boolean): ReactNode {
   switch (t.type) {
     case "text": {
       const x = t as Tokens.Text;
-      return x.tokens ? <Inline tokens={x.tokens} /> : x.text;
+      return x.tokens ? <Inline tokens={x.tokens} links={links} /> : links ? localLinks(x.text) : x.text;
     }
     case "escape":
       return (t as Tokens.Escape).text;
     case "strong":
       return (
         <strong>
-          <Inline tokens={(t as Tokens.Strong).tokens} />
+          <Inline tokens={(t as Tokens.Strong).tokens} links={links} />
         </strong>
       );
     case "em":
       return (
         <em>
-          <Inline tokens={(t as Tokens.Em).tokens} />
+          <Inline tokens={(t as Tokens.Em).tokens} links={links} />
         </em>
       );
     case "del":
       return (
         <del>
-          <Inline tokens={(t as Tokens.Del).tokens} />
+          <Inline tokens={(t as Tokens.Del).tokens} links={links} />
         </del>
       );
-    case "codespan":
-      return <code className="emp-md__code-inline">{(t as Tokens.Codespan).text}</code>;
+    case "codespan": {
+      const text = (t as Tokens.Codespan).text;
+      const code = <code className="emp-md__code-inline">{text}</code>;
+      const file = /^(?:file:\/|\/|~\/|\.{1,2}\/)/i.test(text) && filePreview(fileLinkPath(text, "/") ?? "");
+      if (!links || (!file && (/\s/.test(text) || !webPreview(text)))) return code;
+      return <ExternalLink href={text}>{code}</ExternalLink>;
+    }
     case "br":
       return <br />;
     case "link": {
       const l = t as Tokens.Link;
       return (
-        <ExternalLink href={l.href}>
-          <Inline tokens={l.tokens} />
+        <ExternalLink key={l.href} href={l.href}>
+          <Inline tokens={l.tokens} links={false} />
         </ExternalLink>
       );
     }
     case "image": {
       const im = t as Tokens.Image;
-      return <ExternalLink href={im.href}>{im.text || im.href}</ExternalLink>;
+      return <ExternalLink key={im.href} href={im.href}>{im.text || im.href}</ExternalLink>;
     }
     case "html":
       return (t as Tokens.HTML).text;
@@ -191,29 +218,54 @@ function inline(t: Token): ReactNode {
   }
 }
 
-/** Web links open in the system browser; anything else (file paths, anchors) is shown, not followed. */
+/** Never navigate the transcript itself, or put a local path in a browser href. */
 function ExternalLink({ href, children }: { href: string; children: ReactNode }) {
   const host = useHost();
-  const web = /^https?:\/\//i.test(href);
-  if (!web || !host.openExternal) {
-    return (
-      <span className="emp-md__link" title={href}>
-        {children}
-      </span>
-    );
+  const cwd = useContext(MarkdownDirectory);
+  const store = useWorkspaceStore();
+  const [error, setError] = useState("");
+  const web = webPreview(href);
+  const path = !web && host.openFile ? fileLinkPath(href, cwd) : null;
+  const target = host.preview && (path ? filePreview(path) : web && !signIn(web.value) ? web : null);
+  if (!path && (!web || (!host.openExternal && !target))) return <span title={href}>{children}</span>;
+
+  async function open(modified: boolean, external = false) {
+    setError("");
+    try {
+      if (!modified && !external && target) store.getState().openPreview(target);
+      else if (path) await host.openFile?.(path, modified);
+      else if (web && (await host.openExternal?.(web.value)) === false) setError("Couldn't open the browser.");
+    } catch (err) {
+      setError(typeof err === "string" && err ? err : "Couldn't open this link.");
+    }
   }
   return (
-    <a
-      className="emp-md__link"
-      href={href}
-      title={href}
-      onClick={(e) => {
-        e.preventDefault();
-        host.openExternal?.(href);
-      }}
-    >
-      {children}
-    </a>
+    <>
+      {path ? (
+        <button
+          type="button"
+          role="link"
+          className="emp-md__link"
+          title={`${path}\n⌘-click to show in Finder${target ? "\nShift-click to open in the default app" : ""}`}
+          onClick={(e) => void open(e.metaKey || e.ctrlKey, e.shiftKey)}
+        >
+          {children}
+        </button>
+      ) : (
+        <a
+          className="emp-md__link"
+          href={/^https?:/i.test(href) ? href : web?.value}
+          title={target ? href + "\n⌘-click to open in your browser" : href}
+          onClick={(e) => {
+            e.preventDefault();
+            void open(e.metaKey || e.ctrlKey || e.shiftKey);
+          }}
+        >
+          {children}
+        </a>
+      )}
+      {error && <span className="emp-md__link-error" role="alert"> ({error})</span>}
+    </>
   );
 }
 

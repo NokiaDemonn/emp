@@ -146,7 +146,8 @@ export function TerminalView({ terminalId, autoFocus = true, onText }: { termina
     const observer = new ResizeObserver(() => resize());
     observer.observe(el);
     resize(true);
-    if (autoFocus) term.focus();
+    // Let the user tap into the terminal before raising a software keyboard.
+    if (autoFocus && !el.closest("[data-compact]")) term.focus();
 
     return () => {
       disposed = true;

@@ -15,7 +15,7 @@ export function isHex(value: string): boolean {
   return HEX.test(value);
 }
 
-function rgbOf(hex: string): [number, number, number] | null {
+export function rgbOf(hex: string): [number, number, number] | null {
   const m = HEX.exec(hex);
   if (!m) return null;
   const n = parseInt(m[1]!, 16);

@@ -8,6 +8,10 @@ import {
   type ImportSourceKind,
   type AgentProfile,
   type AgentSaveParams,
+  type MemoryTarget,
+  type MemoryEdit,
+  type MemoryTurn,
+  type TurnReport,
   type DaemonSettings,
   type DevServer,
   type LiveThread,
@@ -15,12 +19,14 @@ import {
   type SpawnSpec,
   type TerminalInfo,
   type Thread,
+  type HandoffOrigin,
   type ThreadGoal,
   type ThreadGroup,
   type Schedule,
   type ScheduleWhen,
 } from "@emp/protocol";
 import type { Transport, TransportCloseInfo, TransportFactory } from "../transport";
+import { DemoMemory } from "./memory";
 import { createDemoFixture, type MockFixture } from "./fixture";
 
 export interface MockServerOptions {
@@ -127,6 +133,8 @@ export class MockTransport implements Transport {
  * `import.run` with progress notifications. Browser- and Node-safe; no I/O.
  */
 export class MockServer {
+  #memory = new DemoMemory();
+  #reports = new Map<string, TurnReport[]>();
   readonly fixture: MockFixture;
   readonly options: MockServerOptions;
   readonly connections = new Set<MockTransport>();
@@ -216,21 +224,101 @@ export class MockServer {
 
     const f = this.fixture;
     switch (method) {
+      case "prompts.review": {
+        const match = String(p.text).match(/blurry background|background blurry/i);
+        return {
+          edit: match ? { from: match[0], to: match[0] + " (shallow depth of field)" } : null,
+          lesson: match ? "Shallow depth of field keeps the subject sharp while the background falls out of focus." : "This draft already gives a clear direction.",
+          question: null,
+          source: null,
+        };
+      }
       case "doctor":
         return f.doctor;
+      case "jobs.list":
+        return [];
+      case "jobs.plan":
+      case "jobs.compare":
+      case "jobs.preview":
+      case "jobs.retry":
+      case "jobs.reviewed":
+      case "jobs.choose":
+        throw new Error("Comparisons need a connected EMP service and local agents.");
+      case "work.recent":
+        return this.#reports.get(String(p.threadId)) ?? [];
+      case "code.lookup": {
+        const target = p.target as MemoryTarget;
+        const file = "src/theme.ts";
+        const symbol = "panelTint";
+        const match = [symbol, file, file + ":1", file + "#" + symbol].includes(String(p.query));
+        return { matches: match && target.projectId ? [{
+          source: { projectId: target.projectId, path: file, line: 1, revision: "demo-file-v1" },
+          start: 1, end: 3, declaration: true, text: "export function panelTint(highlight: string) {\n  return highlight;\n}",
+        }] : [], limited: false };
+      }
+      case "memory.list":
+        return this.#memory.list(null);
+      case "memory.preview": {
+        const target = params as MemoryTarget;
+        const t = target.threadId && f.threads.find((t) => t.id === target.threadId);
+        return this.#memory.list(t ? { threadId: t.id, projectId: t.projectId, agentId: t.agentId } : target);
+      }
+      case "memory.history":
+        return this.#memory.versions((params as { version: string }).version);
+      case "memory.edit":
+        this.#memory.edit(params as MemoryEdit);
+        this.notifyAll("memory.changed", { learned: null });
+        return null;
       case "projects.list":
         return f.projects;
       case "agents.list":
         return f.agents;
       case "threads.list":
         return this.#threadsList(p);
+      case "threads.related":
+        return [...this.#handoffs].reverse().flatMap(([id, origin]) => {
+          const source = id === p.threadId;
+          if (!source && origin.threadId !== p.threadId) return [];
+          const t = f.threads.find((x) => x.id === (source ? origin.threadId : id));
+          return t ? [{ source, review: origin.review, threadId: t.id, harness: t.harness, title: t.title }] : [];
+        });
       case "threads.get":
         return this.#thread(p);
+      case "threads.saved":
+        return this.#savedThreads();
+      case "threads.setSaved": {
+        if (typeof p.saved !== "boolean") throw new RpcFailure(RPC_ERROR_CODES.INVALID_PARAMS, "saved must be a boolean");
+        const thread = this.#thread(p);
+        if (p.saved) this.#saved.add(thread.id);
+        else this.#saved.delete(thread.id);
+        const saved = this.#savedThreads();
+        this.notifyAll("threads.savedChanged", saved);
+        return saved;
+      }
+      case "threads.rename": {
+        const thread = this.#thread(p);
+        if (p.title === null) {
+          thread.title = thread.automaticTitle ?? thread.title;
+          delete thread.automaticTitle;
+        } else {
+          const name = typeof p.title === "string" ? p.title.trim() : "";
+          if (!name || [...name].length > 200 || /\p{Cc}/u.test(name)) {
+            throw new RpcFailure(RPC_ERROR_CODES.INVALID_PARAMS, "Use a single line of 1–200 characters for the thread title.");
+          }
+          thread.automaticTitle ??= thread.title;
+          thread.title = name;
+        }
+        this.notifyAll("thread.renamed", thread);
+        return thread;
+      }
       case "threads.transcript": {
         const t = this.#thread(p);
         const items = f.transcripts[t.id] ?? [];
-        const offset = this.#uint(p.offset, 0);
         const limit = Math.min(this.#uint(p.limit, 200), 1000);
+        const anchor = p.anchor as { text: string; at: number } | undefined;
+        const first = anchor ? items.flatMap((item, i) => item.kind === "user" && item.text.trim() === anchor.text
+          ? [{ i, distance: item.ts === null ? Infinity : Math.abs(item.ts - anchor.at) }] : []).sort((a, b) => a.distance - b.distance)[0] : null;
+        const offset = anchor ? first?.i ?? Math.max(0, items.length - limit) : this.#uint(p.offset, 0);
         return { items: items.slice(offset, offset + limit), total: items.length, offset };
       }
       case "threads.resumeCommand":
@@ -390,19 +478,26 @@ export class MockServer {
       }
       case "models.list": {
         const harness = String(p.harness ?? "");
-        const catalogue: Record<string, Array<[string, string, string]>> = {
+        const common = ["low", "medium", "high", "xhigh", "max"];
+        const catalogue: Record<string, Array<[string, string, string, string[]?]>> = {
           pi: [
-            ["anthropic/claude-fable-5-1", "claude-fable-5-1", "anthropic"],
-            ["openai/gpt-6.1-sol", "gpt-6.1-sol", "openai-codex"],
+            ["anthropic/claude-fable-5-1", "claude-fable-5-1", "anthropic", common],
+            ["openai/gpt-6.1-sol", "gpt-6.1-sol", "openai-codex", common],
           ],
-          codex: [["gpt-6.1-sol", "GPT-6.1-Sol", "openai"]],
-          claude: [["opus", "Opus (latest)", "anthropic"]],
+          codex: [
+            ["gpt-6.2-sol", "GPT-6.2 Sol", "openai", [...common, "ultra"]],
+            ["gpt-6.1-sol", "GPT-6.1-Sol", "openai", [...common, "ultra"]],
+          ],
+          claude: [
+            ["claude-fable-5-2", "Fable 5.2", "anthropic", common],
+            ["opus", "Opus (latest)", "anthropic", common],
+          ],
           antigravity: [
             ["gemini-4-argon-medium", "Gemini 4 Argon (Medium)", "google"],
             ["claude-opus-5-5-high", "Claude Opus 5.5 (High)", "anthropic"],
           ],
         };
-        return (catalogue[harness] ?? []).map(([id, label, group]) => ({ id, label, group }));
+        return (catalogue[harness] ?? []).map(([id, label, group, efforts]) => ({ id, label, group, efforts }));
       }
       case "projects.create": {
         const path = String(p.path ?? "").trim();
@@ -610,6 +705,13 @@ export class MockServer {
     this.#schedulesChanged();
     return s;
   }
+  #handoffs = new Map<string, HandoffOrigin>();
+  #saved = new Set<string>();
+
+  #savedThreads(): Thread[] {
+    return [...this.#saved].reverse().map((threadId) => this.#thread({ threadId }));
+  }
+
   /** Groups as stored: thread ids, not threads. */
   #groups: Array<{ id: string; name: string; pinned: boolean; createdAt: number; threadIds: string[] }> = [];
 
@@ -792,15 +894,21 @@ export class MockServer {
     // Like empd: a model pick switches the chat and is kept as its model.
     if (typeof p.model === "string" && p.model && p.model !== t.model) {
       t.model = p.model;
+      if (t.effort) t.effort = "default";
       const note = { kind: "system" as const, text: `Model: ${p.model}`, ts: Date.now() };
       items.push(note);
       this.notifyAll("thread.event", { type: "item", threadId: t.id, item: note });
     }
+    if (typeof p.effort === "string") t.effort = p.effort;
     // Like empd: the coordinator gets the owner's page appended.
     const page = this.#isCoordinatorThread(t) && typeof p.context === "string" ? `\n\n<emp-context>\nOwner is viewing: ${p.context}\n</emp-context>` : "";
     const user = { kind: "user" as const, text: text + page, ts: Date.now() };
     items.push(user);
     this.notifyAll("thread.event", { type: "item", threadId: t.id, item: user });
+    if (p.memory) {
+      const learned = this.#memory.send(t, p.memory as MemoryTurn, text);
+      if (learned || (p.memory as MemoryTurn).include.length) this.notifyAll("memory.changed", { learned });
+    }
     const reply = `(mock ${t.harness}) Got it: "${text.slice(0, 80)}". This is the demo daemon; nothing ran.`;
     const step = this.options.importStepMs ?? 120;
     setTimeout(() => this.notifyAll("thread.event", { type: "partial", threadId: t.id, kind: "assistant", text: reply.slice(0, 20) }), step);
@@ -808,6 +916,19 @@ export class MockServer {
       const item = { kind: "assistant" as const, text: reply, model: t.model, ts: Date.now() };
       items.push(item);
       this.notifyAll("thread.event", { type: "item", threadId: t.id, item });
+      const intent = p.memory as MemoryTurn | undefined;
+      const reports = this.#reports.get(t.id) ?? [];
+      const refs = intent?.references ?? [];
+      const preferences = intent?.include.length ?? 0;
+      const added = [...refs.map(() => "export function panelTint(highlight: string) { return highlight; }"),
+        ...this.#memory.entries.filter((m) => intent?.include.includes(m.version)).map((m) => m.text)].join("\n");
+      reports.unshift({
+        id: "demo-" + (reports.length + 1), at: Date.now(), inputBytes: new TextEncoder().encode(text).length,
+        contextBytes: new TextEncoder().encode(added).length, contextLimit: 65536,
+        references: refs, preferences, checks: [], repeatedFailures: 0, failed: false, stopped: false,
+        attachments: Array.isArray(p.attachments) ? p.attachments.length : 0,
+      });
+      this.#reports.set(t.id, reports);
       this.#setLive(t.id, { status: "idle" });
       t.updatedAt = Date.now();
       t.messageCount = items.length;
@@ -828,7 +949,8 @@ export class MockServer {
       title: String(p.text ?? "").slice(0, 80) || "New thread",
       projectId: typeof p.projectId === "string" ? p.projectId : null,
       cwd,
-      model: agent.model,
+      model: typeof p.model === "string" ? p.model : agent.model,
+      effort: typeof p.effort === "string" ? p.effort : ((p.model == null || p.model === agent.model) ? agent.effort ?? undefined : undefined),
       agentId: agent.id,
       parentId: null,
       childCount: 0,
@@ -842,8 +964,10 @@ export class MockServer {
       importedFrom: null,
     };
     this.fixture.threads.unshift(thread);
+    if (p.handoff) this.#handoffs.set(id, p.handoff as HandoffOrigin);
     this.fixture.transcripts[id] = [];
-    this.#send({ threadId: id, text: p.text, attachments: p.attachments, context: p.context });
+    if (typeof p.startId === "string") this.notifyAll("thread.event", { type: "starting", startId: p.startId, threadId: id });
+    this.#send({ threadId: id, text: p.text, attachments: p.attachments, context: p.context, memory: p.memory });
     return thread;
   }
 

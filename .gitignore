@@ -4,6 +4,8 @@ target/
 dist/
 *.log
 dist-singlefile/
+apps/desktop/src-tauri/binaries/
+apps/desktop/src-tauri/gen/
 
 # Local data and caches
 __pycache__/

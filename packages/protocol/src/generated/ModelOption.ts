@@ -12,4 +12,8 @@ group: string | null,
 /**
  * Context window in tokens, when the harness says.
  */
-context?: number, };
+context?: number, 
+/**
+ * Reasoning levels that the harness offers for this model.
+ */
+efforts?: Array<string>, };

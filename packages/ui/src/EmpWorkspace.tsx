@@ -1,13 +1,17 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import type { EmpHost } from "./host";
-import { WorkspaceProvider, useWorkspace } from "./store/context";
+import { WorkspaceProvider, useHost, useWorkspace } from "./store/context";
 import { settingsAttrs, settingsStyle, visible } from "./store/settings";
 import { createWorkspaceStore, type WorkspaceClient } from "./store/workspace";
+import { PreviewSplit } from "./preview/PreviewSplit";
 import { Agents } from "./views/Agents";
 import { ImportDoctor } from "./views/ImportDoctor";
+import { Welcome } from "./views/Welcome";
 import { NewThread } from "./views/NewThread";
 import { Projects } from "./views/Projects";
 import { LayoutEditor } from "./views/LayoutEditor";
+import { MemoryNotice } from "./components/SharedMemory";
+import { ThreadEditorDialog } from "./components/ThreadDialog";
 import { SettingsOverlay } from "./views/Settings";
 import { Sidebar } from "./views/Sidebar";
 import { StatusBar } from "./views/StatusBar";
@@ -17,9 +21,14 @@ import { Servers } from "./views/Servers";
 import { SukiPanel } from "./views/SukiPanel";
 import { Terminals } from "./views/Terminals";
 import { ThreadView } from "./views/ThreadView";
+import { WindowRail, dragWindow } from "./views/WindowRail";
+import { CompactRoot } from "./components/PhoneSheet";
+import { SukiOrbProvider } from "./components/SukiOrb";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
 import "./styles/workspace.css";
+import "./styles/window.css";
+import "./styles/phone.css";
 
 /** Below this width (px) the workspace uses the phone layout. */
 const COMPACT_BELOW = 720;
@@ -63,6 +72,13 @@ export function EmpWorkspace({ client, host, className }: EmpWorkspaceProps) {
       host.registerCommand({ id: "emp.suki", title: "EMP: Ask Suki", keybinding: "Mod+/", run: () => store.getState().setSukiOpen(!store.getState().suki.open) }),
       host.registerCommand({ id: "emp.newThread", title: "EMP: New thread", keybinding: "Mod+N", run: () => s.setNewThreadOpen(true) }),
     ];
+    if (host.preview) disposables.push(host.registerCommand({
+      id: "emp.preview", title: "EMP: Toggle preview", keybinding: "Mod+Shift+P", run: () => {
+        const state = store.getState();
+        if (state.previews[state.activeTab]) state.closePreview();
+        else state.openPreview();
+      },
+    }));
     return () => {
       for (const d of disposables) d.dispose();
     };
@@ -73,6 +89,7 @@ export function EmpWorkspace({ client, host, className }: EmpWorkspaceProps) {
     if (e.target instanceof Element && e.target.closest(".xterm")) return;
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k") {
       e.preventDefault();
+      if (e.currentTarget.hasAttribute("data-compact")) store.getState().setDrawerOpen(true);
       store.getState().setSidebarTab("threads");
       store.getState().focusSearch();
     }
@@ -81,6 +98,11 @@ export function EmpWorkspace({ client, host, className }: EmpWorkspaceProps) {
       store.getState().setNewThreadOpen(true);
     }
     const s = store.getState();
+    if (host.preview && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
+      e.preventDefault();
+      if (s.previews[s.activeTab]) s.closePreview();
+      else s.openPreview();
+    }
     // ⌘/ opens Suki over the current page (Amp's Puck binding).
     if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === "/") {
       e.preventDefault();
@@ -122,6 +144,7 @@ function Root(props: {
   idPrefix: string;
   onKeyDown(e: KeyboardEvent<HTMLDivElement>): void;
 }) {
+  const { windowControls, kind } = useHost();
   const settings = useWorkspace((s) => s.settings);
   const settingsOpen = useWorkspace((s) => s.settingsPage !== null);
   const editing = useWorkspace((s) => s.layoutEditing);
@@ -132,26 +155,47 @@ function Root(props: {
   // null until measured: children render only once the layout is known (still before paint).
   const [measured, setCompact] = useState<boolean | null>(null);
   const compact = measured === true;
+  const [short, setShort] = useState(false);
 
   // Phone layout by the workspace's own width (works in a narrow Orion panel too). Measured
   // before the first paint so nothing lays itself out in the desktop grid on a phone.
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    setCompact(el.getBoundingClientRect().width < COMPACT_BELOW);
-    const ro = new ResizeObserver(([entry]) => setCompact((entry?.contentRect.width ?? COMPACT_BELOW) < COMPACT_BELOW));
-    ro.observe(el);
+    const measure = () => {
+      const { width, height } = el.getBoundingClientRect();
+      setShort(height < 480);
+      // Landscape phones can exceed the width breakpoint, even with the keyboard visible.
+      setCompact(width < COMPACT_BELOW || (kind === "browser" && width < 1000 && height < 540));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el, { box: "border-box" });
     return () => ro.disconnect();
-  }, []);
+  }, [kind]);
 
+  const workspace = (
+    <CompactRoot.Provider value={compact ? rootRef.current : null}>
+      {measured !== null && <Sidebar idPrefix={props.idPrefix} />}
+      {measured !== null && <Main inert={(compact && drawer) || settingsOpen} />}
+      {visible(settings, "statusBar") && !compact && <StatusBar />}
+      {compact && drawer && <button type="button" className="emp-drawer-scrim" aria-label="Close menu" onClick={() => setDrawer(false)} />}
+      {editing && !compact && <LayoutEditor />}
+      {settingsOpen && <SettingsOverlay />}
+      <MemoryNotice />
+      {measured !== null && <ThreadEditorDialog />}
+    </CompactRoot.Provider>
+  );
   return (
     <div
       ref={rootRef}
       className={props.className ? `emp-root ${props.className}` : "emp-root"}
       data-orion-ui="panel"
       data-host={props.hostKind}
+      data-framed={windowControls ? true : undefined}
       data-editing={(editing && !compact) || undefined}
       data-compact={compact || undefined}
+      data-short={(compact && short) || undefined}
       data-drawer={(compact && drawer) || undefined}
       // Focusable so clicks anywhere keep keyboard focus inside the workspace (shortcuts are
       // handled here; window-level listeners aren't allowed in the plugin sandbox).
@@ -159,42 +203,45 @@ function Root(props: {
       {...settingsAttrs(settings)}
       style={style}
       onKeyDown={props.onKeyDown}
+      onMouseDown={windowControls && ((event) => dragWindow(event, windowControls))}
     >
-      {measured !== null && <Sidebar idPrefix={props.idPrefix} />}
-      {measured !== null && <Main />}
-      {visible(settings, "statusBar") && !compact && <StatusBar />}
-      {compact && drawer && <button type="button" className="emp-drawer-scrim" aria-label="Close menu" onClick={() => setDrawer(false)} />}
-      {editing && !compact && <LayoutEditor />}
-      {settingsOpen && <SettingsOverlay />}
+      {windowControls && <WindowRail controls={windowControls} />}
+      <SukiOrbProvider>
+        {windowControls ? <div className="emp-window-surface">{workspace}</div> : workspace}
+      </SukiOrbProvider>
     </div>
   );
 }
 
-function Main() {
+function Main({ inert }: { inert: boolean }) {
   const active = useWorkspace((s) => s.activeTab);
+  const pending = useWorkspace((s) => s.activeTab === "new" && !!s.starting);
+  const welcome = useWorkspace((s) => s.welcome);
   const sukiOpen = useWorkspace((s) => s.suki.open);
   const connection = useWorkspace((s) => s.connection);
   const reconnect = useWorkspace((s) => s.reconnect);
 
   return (
-    <main className="emp-main">
+    <main className="emp-main" inert={inert}>
       <TabBar />
-      {connection.state === "error" && (
-        <div className="emp-banner" role="alert">
-          <span>Can't connect to empd: {connection.error ?? "unknown error"}</span>
-          <button type="button" className="emp-button" data-orion-ui="button" onClick={reconnect}>
-            Retry
-          </button>
-        </div>
-      )}
-      {active === "new" && <NewThread />}
-      {active.startsWith("t:") && <ThreadView />}
-      {active === "page:import" && <ImportDoctor />}
-      {active === "page:agents" && <Agents />}
-      {active === "page:terminals" && <Terminals />}
-      {active === "page:servers" && <Servers />}
-      {active === "page:schedules" && <Schedules />}
-      {active === "page:projects" && <Projects />}
+      <PreviewSplit>
+        {connection.state === "error" && (
+          <div className="emp-banner" role="alert">
+            <span>Can't connect to empd: {connection.error ?? "unknown error"}</span>
+            <button type="button" className="emp-button" data-orion-ui="button" onClick={reconnect}>
+              Retry
+            </button>
+          </div>
+        )}
+        {active === "new" && !pending && (welcome ? <Welcome /> : welcome === false && <NewThread />)}
+        {(pending || active.startsWith("t:")) && <ThreadView pending={pending} />}
+        {active === "page:import" && <ImportDoctor />}
+        {active === "page:agents" && <Agents />}
+        {active === "page:terminals" && <Terminals />}
+        {active === "page:servers" && <Servers />}
+        {active === "page:schedules" && <Schedules />}
+        {active === "page:projects" && <Projects />}
+      </PreviewSplit>
       {sukiOpen && <SukiPanel />}
     </main>
   );

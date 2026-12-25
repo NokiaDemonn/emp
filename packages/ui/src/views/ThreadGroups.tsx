@@ -3,10 +3,11 @@
 // drag-and-drop of threads onto groups. Groups live in the daemon, so every window and phone
 // shows the same ones; which groups are open is per device.
 
-import { useEffect, useRef, useState, type DragEvent, type FocusEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FocusEvent, type ReactNode } from "react";
 import type { Thread, ThreadGroup } from "@emp/protocol";
-import { IconChevron, IconFolder, IconPin } from "../components/icons";
-import { cleanTitle } from "../lib/format";
+import { IconBookmark, IconChevron, IconFolder, IconPencil, IconPin } from "../components/icons";
+import { PhoneSheet, useCompact } from "../components/PhoneSheet";
+import { threadTitle, type TitleEdits } from "../store/threadTitles";
 import { useWorkspace } from "../store/context";
 
 /** Drag payload type for a thread row. */
@@ -47,7 +48,24 @@ export function useThreadDrop(onDrop: (threadId: string) => void) {
 /** A small popover menu anchored to a ⋯ button; closes on blur, Escape or a pick. */
 export function RowMenu({ label, children, className }: { label: string; children: (close: () => void) => ReactNode; className?: string }) {
   const [open, setOpen] = useState(false);
+  const compact = useCompact();
   const root = useRef<HTMLDivElement>(null);
+  // Keep the first action reachable even in the last visible row below Spotlight.
+  useLayoutEffect(() => {
+    if (!open || compact) return;
+    const trigger = root.current;
+    const list = trigger?.closest(".emp-sb-scroll");
+    const menu = trigger?.querySelector<HTMLElement>(".emp-rowmenu__panel");
+    if (!list || !menu || !trigger) return;
+    const bounds = list.getBoundingClientRect();
+    const anchor = trigger.getBoundingClientRect();
+    const above = anchor.top - bounds.top;
+    const below = bounds.bottom - anchor.bottom;
+    const gap = parseFloat(getComputedStyle(menu).top) || 0;
+    const flip = below < menu.offsetHeight + gap && above > below;
+    if (flip) menu.dataset.above = "";
+    menu.style.setProperty("--emp-menu-space", `${Math.max(0, (flip ? above : below) - gap)}px`);
+  }, [open, compact]);
   const onBlur = (e: FocusEvent<HTMLDivElement>) => {
     if (!root.current?.contains(e.relatedTarget as Node | null)) setOpen(false);
   };
@@ -56,7 +74,7 @@ export function RowMenu({ label, children, className }: { label: string; childre
       ref={root}
       className={`emp-rowmenu${className ? ` ${className}` : ""}`}
       data-open={open || undefined}
-      onBlur={onBlur}
+      onBlur={compact ? undefined : onBlur}
       onClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => {
         if (e.key === "Escape") {
@@ -65,21 +83,28 @@ export function RowMenu({ label, children, className }: { label: string; childre
         }
       }}
     >
-      <button type="button" className="emp-icon-button emp-rowmenu__button" aria-label={label} aria-expanded={open} title={label} onClick={() => setOpen((v) => !v)}>
+      <button type="button" className="emp-icon-button emp-rowmenu__button" aria-label={label} aria-expanded={open} title={label} onMouseDown={(e) => e.preventDefault()} onClick={(e) => {
+        e.currentTarget.focus({ preventScroll: true });
+        setOpen((v) => !v);
+      }}>
         <span aria-hidden="true">⋯</span>
       </button>
-      {open && (
+      {open && (compact ? (
+        <PhoneSheet title={label} close={() => setOpen(false)}>
+          <div className="emp-rowmenu__panel" role="menu">{children(() => setOpen(false))}</div>
+        </PhoneSheet>
+      ) : (
         <div className="emp-rowmenu__panel" role="menu">
           {children(() => setOpen(false))}
         </div>
-      )}
+      ))}
     </div>
   );
 }
 
 function MenuItem({ children, onPick, danger }: { children: ReactNode; onPick(): void; danger?: boolean }) {
   return (
-    <button type="button" role="menuitem" className="emp-rowmenu__item" data-danger={danger || undefined} onClick={onPick}>
+    <button type="button" role="menuitem" className="emp-rowmenu__item" data-danger={danger || undefined} onMouseDown={(e) => e.preventDefault()} onClick={onPick}>
       {children}
     </button>
   );
@@ -136,19 +161,34 @@ export function NewGroupField({ onDone }: { onDone(): void }) {
   );
 }
 
-/** The ⋯ menu on a thread row: move to a group, new group with it, or take it out. */
-export function ThreadMenu({ threadId, groupId }: { threadId: string; groupId: string | null }) {
+/** Save, pin, rename or organise a thread without opening it. */
+export function ThreadMenu({ thread, groupId }: { thread: Thread; groupId: string | null }) {
+  const threadId = thread.id;
+  const edit = useWorkspace((s) => s.setThreadEditor);
+  const saved = useWorkspace((s) => s.savedThreads.data?.some((t) => t.id === threadId));
   const groups = useWorkspace((s) => s.groups.data) ?? [];
   const add = useWorkspace((s) => s.addToGroup);
   const remove = useWorkspace((s) => s.removeFromGroup);
   const create = useWorkspace((s) => s.createGroup);
   const [naming, setNaming] = useState(false);
+  const pinned = useWorkspace((s) => s.spotlight.some((p) => p.threadId === threadId));
+  const pin = useWorkspace((s) => s.setSpotlight);
   const others = groups.filter((g) => g.id !== groupId);
 
   return (
     <RowMenu label="Thread options" className="emp-sb-row__menu">
       {(close) => (
         <>
+          <MenuItem onPick={() => { close(); edit({ thread, mode: saved ? "editSaved" : "save" }); }}>
+            <IconBookmark filled={saved} />{saved ? "Edit saved thread" : "Save thread"}
+          </MenuItem>
+          <MenuItem onPick={() => { close(); pin(threadId, !pinned); }}>
+            <IconPin />{pinned ? "Remove from Spotlight" : "Pin to Spotlight"}
+          </MenuItem>
+          <MenuItem onPick={() => { close(); edit({ thread, mode: "rename" }); }}>
+            <IconPencil />Rename thread
+          </MenuItem>
+          <div className="emp-rowmenu__sep" role="separator" />
           <div className="emp-rowmenu__heading">Move to group</div>
           {others.map((g) => (
             <MenuItem
@@ -301,10 +341,10 @@ export function GroupRow({ group, renderThread }: { group: ThreadGroup; renderTh
 }
 
 /** Title for a thread that may only be known through a group (not in the main list). */
-export function groupThreadTitle(groups: ThreadGroup[] | null, threadId: string): string | null {
+export function groupThreadTitle(groups: ThreadGroup[] | null, threadId: string, edits: TitleEdits): string | null {
   for (const g of groups ?? []) {
     const t = g.threads.find((x) => x.id === threadId);
-    if (t) return cleanTitle(t.title);
+    if (t) return threadTitle(t, edits);
   }
   return null;
 }

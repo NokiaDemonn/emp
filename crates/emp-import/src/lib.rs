@@ -56,6 +56,7 @@ pub trait Importer: Send + Sync {
 /// Collects one importer's output. The daemon applies it to the store in one transaction.
 pub struct ScanCtx {
     known: HashMap<String, String>,
+    only_key: Option<String>,
     pub threads: Vec<ThreadUpsert>,
     pub agents: Vec<AgentUpsert>,
     pub stats: ImportStats,
@@ -69,7 +70,12 @@ const MAX_WARNINGS: usize = 20;
 impl ScanCtx {
     /// `known` maps `import_key → fingerprint` from the previous import of this source.
     pub fn new(known: HashMap<String, String>) -> Self {
-        Self { known, threads: Vec::new(), agents: Vec::new(), stats: ImportStats::default(), progress: None }
+        Self { known, only_key: None, threads: Vec::new(), agents: Vec::new(), stats: ImportStats::default(), progress: None }
+    }
+
+    /// A chat the user started in EMP is independent of opting into a history import.
+    pub fn session(key: String) -> Self {
+        Self { only_key: Some(key), ..Self::new(HashMap::new()) }
     }
 
     pub fn with_progress(mut self, f: impl FnMut(&str) + Send + 'static) -> Self {
@@ -77,9 +83,11 @@ impl ScanCtx {
         self
     }
 
-    /// True when `key` was imported before with the same fingerprint. Counts the thread as
-    /// seen and unchanged, so the importer can `continue` without parsing.
+    /// Skip unrelated sessions before parsing, or count an unchanged fingerprint.
     pub fn is_unchanged(&mut self, key: &str, fingerprint: &str) -> bool {
+        if self.only_key.as_deref().is_some_and(|target| target != key) {
+            return true;
+        }
         if self.known.get(key).is_some_and(|fp| fp == fingerprint) {
             self.stats.threads_seen += 1;
             self.stats.threads_unchanged += 1;
@@ -89,12 +97,19 @@ impl ScanCtx {
         }
     }
 
-    pub fn thread(&mut self, t: ThreadUpsert) {
+    pub fn thread(&mut self, mut t: ThreadUpsert) {
+        if self.only_key.as_ref().is_some_and(|key| *key != t.import_key) {
+            return;
+        }
         self.stats.threads_seen += 1;
+        t.title.truncate(util::title_without_reference(&t.title).len());
         self.threads.push(t);
     }
 
     pub fn agent(&mut self, a: AgentUpsert) {
+        if self.only_key.is_some() {
+            return;
+        }
         self.stats.agents_seen += 1;
         self.agents.push(a);
     }

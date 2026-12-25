@@ -41,6 +41,8 @@ pub async fn serve(state: State, ws_port: u16, initial_import: bool, web_dir: Op
 
     let tcp = TcpListener::bind(("127.0.0.1", ws_port)).await.context("bind WebSocket port")?;
     let ws_url = format!("ws://{}/ws", tcp.local_addr()?);
+    // Only the daemon which now owns both listeners can retire interrupted attempts.
+    state.with_store(|s| s.interrupt_jobs()).await?;
     state.phone.set_listen(tcp.local_addr()?.port(), ws_port != 0);
     match &web_dir {
         Some(d) => tracing::info!(web = %d.display(), "serving the web app"),
@@ -67,7 +69,7 @@ pub async fn serve(state: State, ws_port: u16, initial_import: bool, web_dir: Op
     if initial_import {
         let s = state.clone();
         tokio::spawn(async move {
-            match importing::run(&s, &[]).await {
+            match importing::startup(&s).await {
                 Ok(r) => tracing::info!(sources = r.sources.len(), "initial import finished"),
                 Err(e) => tracing::warn!("initial import failed: {e:#}"),
             }
@@ -82,6 +84,11 @@ pub async fn serve(state: State, ws_port: u16, initial_import: bool, web_dir: Op
         .with_state(state.clone());
     let result = axum::serve(tcp, app).with_graceful_shutdown(shutdown_signal()).await;
 
+    // Retire active tickets before the drivers exit so a graceful restart cannot be
+    // mistaken for a failed answer. A crash is covered by the startup pass above.
+    if state.with_store(|s| s.interrupt_jobs()).await.is_err() {
+        tracing::warn!("Could not mark active assignments as interrupted");
+    }
     state.live.shutdown().await;
     state.terminals.shutdown();
     let _ = std::fs::remove_file(paths::discovery_path(&state.data_dir));

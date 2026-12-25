@@ -6,6 +6,7 @@ import type { ExternalSchedule, Schedule, SchedulePreview, ScheduleSaveParams } 
 import { EmptyState, ErrorState, LoadingState } from "../components/common";
 import { ConfirmButton, Segmented } from "../components/controls";
 import { IconClock, IconPlus } from "../components/icons";
+import { threadTitle } from "../store/threadTitles";
 import { cleanTitle, shortPath } from "../lib/format";
 import {
   DAY_LETTERS,
@@ -179,10 +180,11 @@ function ScheduleRow({ schedule: s }: { schedule: Schedule }) {
   const run = useWorkspace((st) => st.runSchedule);
   const remove = useWorkspace((st) => st.deleteSchedule);
   const openThread = useWorkspace((st) => st.openThread);
+  const edits = useWorkspace((st) => st.titleEdits);
   const running = s.lastStatus === "running";
   const agent = agents?.find((a) => a.id === s.agentId);
   const where = s.threadId
-    ? `in “${cleanTitle(s.threadTitle ?? "its thread")}”`
+    ? `in “${edits.get(s.threadId) ?? cleanTitle(s.threadTitle ?? "its thread")}”`
     : [agent?.name ?? "a removed agent", s.cwd ? shortPath(s.cwd, 40) : null].filter(Boolean).join(" · ");
   const state = running ? "running" : s.lastStatus === "failed" && !s.enabled ? "failed" : s.enabled ? "on" : "off";
   const ends = endsText(s);
@@ -248,6 +250,7 @@ function ScheduleEditor({ initial }: { initial: ScheduleSaveParams }) {
   const agents = useWorkspace((s) => s.agents.data) ?? [];
   const projects = useWorkspace((s) => s.projects.data) ?? [];
   const threads = useWorkspace((s) => s.threads.items);
+  const edits = useWorkspace((s) => s.titleEdits);
   const ranSoFar = useWorkspace((s) => s.schedules.data?.find((x) => x.id === initial.id)?.runCount ?? 0);
   const [d, setD] = useState<ScheduleSaveParams>(initial);
   const [form, setForm] = useState<WhenForm>(() => whenToForm(initial.when));
@@ -376,7 +379,7 @@ function ScheduleEditor({ initial }: { initial: ScheduleSaveParams }) {
               <option value="">Pick a thread</option>
               {threadOptions.map((t) => (
                 <option key={t.id} value={t.id}>
-                  {cleanTitle(t.title)}
+                  {threadTitle(t, edits)}
                 </option>
               ))}
             </select>

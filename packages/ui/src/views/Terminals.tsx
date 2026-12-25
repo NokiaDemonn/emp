@@ -1,6 +1,8 @@
 import type { TerminalInfo } from "@emp/protocol";
 import { EmptyState } from "../components/common";
 import { IconClose, IconPlus, IconTerminal } from "../components/icons";
+import { useCompact } from "../components/PhoneSheet";
+import { Picker } from "../components/Picker";
 import { TerminalView } from "../components/TerminalView";
 import { shortPath } from "../lib/format";
 import { formatRelative } from "../lib/time";
@@ -10,6 +12,8 @@ const KIND_LABEL: Record<TerminalInfo["kind"], string> = { shell: "Shell", resum
 
 /** Every daemon-owned terminal: side shells, takeovers, commands. They keep running when hidden. */
 export function Terminals() {
+  const compact = useCompact();
+  const focus = useWorkspace((s) => s.focusTerminal);
   const terminals = useWorkspace((s) => s.terminals);
   const focused = useWorkspace((s) => s.focusedTerminalId);
   const openShell = useWorkspace((s) => s.openShell);
@@ -21,7 +25,21 @@ export function Terminals() {
   return (
     <section className="emp-page emp-page--terminals" data-orion-ui="panel" aria-label="Terminals">
       <div className="emp-terminals">
-        <aside className="emp-terminals__list" aria-label="Terminal list">
+        {compact ? current && (
+          <div className="emp-terminals__switch">
+            <Picker
+              title="Terminals"
+              label={current.title}
+              value={current.id}
+              options={[...running, ...finished].map((t) => ({
+                id: t.id, label: t.title, detail: t.cwd ?? t.command,
+                group: t.state === "running" ? "Running" : "Finished",
+              }))}
+              onChange={focus}
+            />
+            <button type="button" className="emp-icon-button" aria-label="New shell" onClick={() => void openShell(false)}><IconPlus /></button>
+          </div>
+        ) : <aside className="emp-terminals__list" aria-label="Terminal list">
           <div className="emp-terminals__head">
             <span>Terminals</span>
             <button type="button" className="emp-icon-button" title="New shell" aria-label="New shell" onClick={() => void openShell(false)}>
@@ -31,7 +49,7 @@ export function Terminals() {
           {list.length === 0 && <EmptyState title="No terminals" hint="Open a shell, or take over a thread's session from its page." />}
           <TerminalGroup label="Running" items={running} currentId={current?.id ?? null} />
           <TerminalGroup label="Finished" items={finished} currentId={current?.id ?? null} />
-        </aside>
+        </aside>}
         <div className="emp-terminals__main">
           {current ? (
             <TerminalDetail key={current.id} info={current} />

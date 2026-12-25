@@ -545,6 +545,20 @@ mod tests {
     }
 
     #[test]
+    fn syncing_one_session_does_not_index_other_chats_or_agents() {
+        let tmp = tempfile::tempdir().unwrap();
+        sample(tmp.path());
+        write_session(tmp.path(), "other.jsonl", &[
+            header("s2"), msg("other", None, json!({"role":"user","content":"Unrelated"})),
+        ]);
+        let mut ctx = ScanCtx::session("pi:s1".into());
+        importer(tmp.path()).scan(&mut ctx).unwrap();
+        assert_eq!(ctx.threads.len(), 1);
+        assert_eq!(ctx.threads[0].import_key, "pi:s1");
+        assert!(ctx.agents.is_empty());
+    }
+
+    #[test]
     fn scan_extracts_metadata() {
         let tmp = tempfile::tempdir().unwrap();
         let path = sample(tmp.path());
@@ -645,9 +659,11 @@ mod tests {
             id: "t".into(),
             harness: Harness::Pi,
             title: "x".into(),
+            automatic_title: None,
             project_id: None,
             cwd: None,
             model: None,
+            effort: None,
             agent_id: None,
             parent_id: None,
             child_count: 0,

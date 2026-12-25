@@ -142,14 +142,44 @@ pub enum SendMode {
     FollowUp,
 }
 
+/// The local origin of an editable handoff draft. Never included in a native prompt.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct HandoffOrigin {
+    pub thread_id: String,
+    pub review: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[ts(export)]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedThread {
+    pub thread_id: String,
+    pub harness: crate::Harness,
+    pub title: String,
+    pub review: bool,
+    pub source: bool,
+}
+
 /// Start a brand-new thread with an agent and a first message.
 #[derive(Debug, Clone, Serialize, Deserialize, TS)]
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadStartParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handoff: Option<HandoffOrigin>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memory: Option<crate::MemoryTurn>,
+    /// Optional client correlation id for live events before threads.start returns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub start_id: Option<String>,
     pub agent_id: String,
     pub text: String,
-    /// Working directory. Defaults to the agent's cwd, then the project root, then home.
+    /// Working directory. Defaults to the project root, then the agent's cwd, then home.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub cwd: Option<String>,
@@ -179,6 +209,9 @@ pub struct ThreadStartParams {
 #[ts(export)]
 #[serde(rename_all = "camelCase")]
 pub struct ThreadSendParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub memory: Option<crate::MemoryTurn>,
     pub thread_id: String,
     pub text: String,
     /// Files from `attachments.upload`, by id.
@@ -203,6 +236,10 @@ pub struct ThreadSendParams {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub model: Option<String>,
+    /// Reasoning effort for the next turn, or "default" to reset the chat's override.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<String>,
 }
 
 /// Live state of a thread whose session a driver currently owns.
@@ -393,6 +430,9 @@ pub enum SessionOwner {
 #[ts(export)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum ThreadEvent {
+    /// Associates a launch with its temporary id, then with its permanent thread id.
+    #[serde(rename_all = "camelCase")]
+    Starting { start_id: String, thread_id: String },
     /// Status / owner / queue changed.
     #[serde(rename_all = "camelCase")]
     State { live: LiveThread },
@@ -475,6 +515,10 @@ pub struct AgentIdParams {
 #[serde(rename_all = "camelCase")]
 pub struct ModelsListParams {
     pub harness: crate::types::Harness,
+    /// Recheck the installed provider after signing in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refresh: Option<bool>,
     /// Hermes profile whose provider catalogue to read (`default` = `~/.hermes`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -494,6 +538,10 @@ pub struct ModelOption {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "number")]
     pub context: Option<u64>,
+    /// Reasoning levels that the harness offers for this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub efforts: Option<Vec<String>>,
 }
 
 /// `threads.context`: how full a thread's context window is, from the session's last model call.

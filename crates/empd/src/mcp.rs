@@ -140,7 +140,9 @@ impl Caller {
                 };
                 let id = req_str(a, "thread_id")?;
                 self.not_self(&id).await?;
-                let live = self.rpc(methods::THREADS_SEND, json!({"threadId": id, "text": req_str(a, "text")?, "mode": mode})).await?;
+                let message = json!({"threadId": id, "text": req_str(a, "text")?, "mode": mode});
+                self.state.live.reserve_worker(&self.token, &message)?;
+                let live = self.rpc(methods::THREADS_SEND, message).await?;
                 Ok(json!({"sent": true, "status": live["status"], "queued": live["queued"]}))
             }
             "interrupt_thread" => {
@@ -220,12 +222,8 @@ impl Caller {
             agent_id = None;
         }
         if let Some(wanted) = text("agent") {
-            let w = wanted.to_lowercase();
             let agents = self.agents().await?;
-            let agent = agents
-                .iter()
-                .find(|x| x["id"] == wanted.as_str() || x["name"].as_str().is_some_and(|n| n.to_lowercase() == w))
-                .ok_or_else(|| format!("no agent called {wanted}; list_agents shows them"))?;
+            let agent = resolve_named(&agents, &wanted, "agent")?;
             agent_id = agent["id"].as_str().map(String::from);
             thread_id = None;
         }
@@ -361,12 +359,8 @@ impl Caller {
 
     async fn project_id(&self, wanted: &str) -> Result<String, String> {
         let v = self.rpc(methods::PROJECTS_LIST, Value::Null).await?;
-        let list = v.as_array().cloned().unwrap_or_default();
-        let w = wanted.trim().to_lowercase();
-        list.iter()
-            .find(|p| p["id"] == wanted || p["name"].as_str().is_some_and(|n| n.to_lowercase() == w) || p["rootPath"].as_str().is_some_and(|r| r == wanted))
-            .and_then(|p| p["id"].as_str().map(String::from))
-            .ok_or_else(|| format!("no project called {wanted}; list_projects shows them"))
+        let list = v.as_array().map(Vec::as_slice).unwrap_or_default();
+        resolve_named(list, wanted, "project")?["id"].as_str().map(String::from).ok_or_else(|| "Project has no ID".into())
     }
 
     async fn read_thread(&self, id: &str, last: u64) -> Result<Value, String> {
@@ -389,11 +383,7 @@ impl Caller {
     async fn start_thread(&self, a: &Value) -> Result<Value, String> {
         let wanted = req_str(a, "agent")?;
         let agents = self.agents().await?;
-        let w = wanted.trim().to_lowercase();
-        let agent = agents
-            .iter()
-            .find(|x| x["id"] == wanted.as_str() || x["name"].as_str().is_some_and(|n| n.to_lowercase() == w))
-            .ok_or_else(|| format!("no agent called {wanted}; list_agents shows them"))?;
+        let agent = resolve_named(&agents, &wanted, "agent")?;
         if agent["coordinator"].as_bool().unwrap_or(false) {
             return Err("start a different agent; this conversation is the coordinator".into());
         }
@@ -407,13 +397,10 @@ impl Caller {
         if let Some(m) = a.get("model").and_then(Value::as_str).filter(|s| !s.is_empty()) {
             p["model"] = json!(m);
         }
-        let t = self.rpc(methods::THREADS_START, p).await?;
-        let tid = t["id"].as_str().unwrap_or("").to_string();
-        if let Some(me) = self.thread_id().await {
-            let (tid, me) = (tid.clone(), me);
-            let _ = self.state.with_store(move |s| s.set_thread_assigned_by(&tid, &me)).await;
-        }
-        Ok(json!({"thread_id": tid, "title": t["title"], "agent": agent["name"], "folder": t["cwd"], "status": "running"}))
+        self.state.live.reserve_worker(&self.token, &p)?;
+        let me = self.thread_id().await.ok_or("Coordinator chat unavailable. Check it before retrying.")?;
+        let t = crate::jobs::start_worker(&self.state, p, me).await.map_err(|e| e.to_string())?;
+        Ok(json!({"thread_id": t.id, "title": t.title, "agent": agent["name"], "folder": t.cwd, "status": "running"}))
     }
 
     async fn wait(&self, a: &Value) -> Result<Value, String> {
@@ -452,7 +439,9 @@ impl Caller {
 
     async fn last_reply(&self, id: &str) -> (Value, Option<String>) {
         let title = self.rpc(methods::THREADS_GET, json!({"threadId": id})).await.map(|t| t["title"].clone()).unwrap_or(Value::Null);
-        let Ok(first) = self.rpc(methods::THREADS_TRANSCRIPT, json!({"threadId": id, "limit": 1})).await else { return (title, None) };
+        let Ok(first) = self.rpc(methods::THREADS_TRANSCRIPT, json!({"threadId": id, "limit": 1})).await else {
+            return (title, None);
+        };
         let total = first["total"].as_u64().unwrap_or(0) as u32;
         let page = self.rpc(methods::THREADS_TRANSCRIPT, json!({"threadId": id, "offset": total.saturating_sub(12), "limit": 12})).await.unwrap_or(first);
         let reply = page["items"].as_array().and_then(|items| items.iter().rev().find(|i| i["kind"] == "assistant")).and_then(|i| i["text"].as_str()).map(|s| clip(s, TEXT_MAX));
@@ -476,6 +465,25 @@ impl Caller {
             .collect();
         Ok(Value::Array(out))
     }
+}
+
+// A name can refer to multiple folders or profiles. Never let list order decide
+// where to run a task, especially when an agent might have write access.
+fn resolve_named<'a>(rows: &'a [Value], wanted: &str, kind: &str) -> Result<&'a Value, String> {
+    if let Some(row) = rows.iter().find(|r| r["id"] == wanted) {
+        return Ok(row);
+    }
+    let ambiguous = || format!("Multiple {kind}s match {wanted}. Use the exact ID from list_{kind}s.");
+    if kind == "project" {
+        let mut folders = rows.iter().filter(|r| r["rootPath"] == wanted);
+        if let Some(row) = folders.next() {
+            return if folders.next().is_some() { Err(ambiguous()) } else { Ok(row) };
+        }
+    }
+    let name = wanted.trim().to_lowercase();
+    let mut matches = rows.iter().filter(|r| r["name"].as_str().is_some_and(|n| n.to_lowercase() == name));
+    let row = matches.next().ok_or_else(|| format!("No {kind} called {wanted}. Check list_{kind}s."))?;
+    if matches.next().is_some() { Err(ambiguous()) } else { Ok(row) }
 }
 
 fn req_str(a: &Value, key: &str) -> Result<String, String> {
@@ -664,6 +672,19 @@ fn tool_list() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ambiguous_projects_and_profiles_require_an_explicit_destination() {
+        let rows = [json!({"id":"a","name":"EMP","rootPath":"/a/EMP"}), json!({"id":"b","name":"emp","rootPath":"/b/EMP"}), json!({"id":"c","name":"b","rootPath":"/c/EMP"})];
+        for kind in ["agent", "project"] {
+            assert!(resolve_named(&rows, "  Emp  ", kind).unwrap_err().contains("exact ID"));
+            assert_eq!(resolve_named(&rows, "b", kind).unwrap()["id"], "b");
+            assert_eq!(resolve_named(&rows[..1], " EMP ", kind).unwrap()["id"], "a");
+        }
+        assert_eq!(resolve_named(&rows, "/b/EMP", "project").unwrap()["id"], "b");
+        assert!(resolve_named(&rows, "/b/EMP", "agent").is_err());
+        assert!(resolve_named(&rows, "elsewhere", "project").is_err());
+    }
 
     #[test]
     fn tools_are_well_formed() {

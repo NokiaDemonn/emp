@@ -185,9 +185,16 @@ pub struct Thread {
     pub id: String,
     pub harness: Harness,
     pub title: String,
+    /// Present when the owner has renamed this thread. Tracks the latest automatic title.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub automatic_title: Option<String>,
     pub project_id: Option<String>,
     pub cwd: Option<String>,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub effort: Option<String>,
     pub agent_id: Option<String>,
     pub parent_id: Option<String>,
     /// Subagent threads under this one.

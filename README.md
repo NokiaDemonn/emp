@@ -1,8 +1,17 @@
 # EMP
 
-A local workspace for coding agents and terminals on macOS. Organize projects and conversations, manage agent profiles, watch work in progress, and take over a real terminal when needed. A background daemon keeps work running when the window closes.
+A local workspace for coding agents and terminals on macOS. Organize projects and conversations, manage agent profiles, watch work in progress, preview local web apps and images beside chat, and take over a real terminal when needed. A background daemon keeps work running when the window closes.
 
 [emp.orionterminal.app](https://emp.orionterminal.app)
+
+## Features
+
+- **Unified agent workspace:** Chat with coding-agent harnesses (pi, Hermes, Claude Code, Codex, Antigravity, Gemini, Cursor) and plain shells from one interface, with per-model reasoning effort and full terminal takeover.
+- **Spotlight pins & Saved threads:** Pin active threads to the frosted window rail and bookmark threads in a responsive Saved grid.
+- **Shared memory, handoffs & comparisons:** Project-scoped preferences, approved reusable skills (`SKILL.md`), cross-agent handoffs and reviews, observed turn checks, and side-by-side worktree comparisons (see [design/HARNESS.md](design/HARNESS.md)).
+- **Live preview beside chat:** Open local dev servers, web pages, PDFs, or images beside the conversation with desktop/phone viewport fitting and macOS snapshot capture.
+- **Mac dictation & opt-in prompt coach:** On-device macOS speech recognition that stays active across app switches, plus optional prompt review (see [design/prompt-coach.md](design/prompt-coach.md)).
+- **Phone access:** Responsive mobile layout and Tailscale-only pairing served directly by `empd`.
 
 ## Development
 
@@ -33,7 +42,7 @@ cargo clippy --workspace --all-targets
 
 ## Structure
 
-- `crates/empd`: background daemon, harness drivers, terminals, scheduling, and RPC.
+- `crates/empd`: background daemon, harness drivers, terminals, scheduling, memory, and RPC.
 - `crates/emp-core`: SQLite store and application data.
 - `crates/emp-import`: read-only session importers.
 - `crates/emp-protocol` and `packages/protocol`: shared Rust and TypeScript protocol.

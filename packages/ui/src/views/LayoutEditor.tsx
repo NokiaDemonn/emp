@@ -20,7 +20,7 @@ export function LayoutEditor() {
   /** Drag a zone across the window; on release the sidebar lands on the side it was dropped. */
   const startDrag = (zone: "sidebar" | "main", e: ReactPointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    const root = e.currentTarget.closest<HTMLElement>(".emp-root");
+    const root = e.currentTarget.closest<HTMLElement>(".emp-window-surface, .emp-root");
     if (!root) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);

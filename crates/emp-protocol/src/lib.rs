@@ -8,14 +8,20 @@
 //! TypeScript bindings in `packages/protocol/src/generated`.
 
 pub mod live;
+pub mod memory;
 pub mod rpc;
 pub mod schedules;
 pub mod types;
+pub mod work;
+pub mod jobs;
 
 pub use live::*;
+pub use memory::*;
 pub use rpc::*;
 pub use schedules::*;
 pub use types::*;
+pub use work::*;
+pub use jobs::*;
 
 /// Bumped on any breaking change to methods, params, results or notifications.
 /// Clients send theirs in `hello`; the daemon refuses a mismatched major version.

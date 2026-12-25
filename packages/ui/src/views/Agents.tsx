@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { AgentProfile, AgentSaveParams, Harness } from "@emp/protocol";
 import { ClampedText, EmptyState, ErrorState, HarnessBadge, LoadingState } from "../components/common";
-import { IconChevron, IconPlus } from "../components/icons";
+import { IconChevron, IconPlus, IconSuki } from "../components/icons";
 import { COMPACT_PRESETS, formatTokens } from "../lib/compaction";
 import { initials, shortPath } from "../lib/format";
 import { useWorkspace } from "../store/context";
@@ -67,15 +67,17 @@ const SOURCE: Record<string, string> = { pi: "pi", hermes: "Hermes", claude: "Cl
 function AgentCard({ agent: a }: { agent: AgentProfile }) {
   const editAgent = useWorkspace((s) => s.editAgent);
   const openNew = useWorkspace((s) => s.setNewThreadOpen);
-  const setAgent = useWorkspace((s) => s.setNewThreadAgent);
+  const openSuki = useWorkspace((s) => s.setSukiOpen);
   const runInTerminal = useWorkspace((s) => s.runInTerminal);
   const [showInstructions, setShowInstructions] = useState(false);
   return (
     <article className="emp-card emp-agent">
       <div className="emp-agent__head">
-        <span className="emp-monogram" data-harness={a.harness} aria-hidden="true">
-          {initials(a.name)}
-        </span>
+        {a.coordinator ? <IconSuki /> : (
+          <span className="emp-monogram" data-harness={a.harness} aria-hidden="true">
+            {initials(a.name)}
+          </span>
+        )}
         <div className="emp-agent__titles">
           <h3 className="emp-subheading emp-truncate" data-orion-ui="title">
             {a.name}
@@ -114,11 +116,11 @@ function AgentCard({ agent: a }: { agent: AgentProfile }) {
             className="emp-button"
             data-orion-ui="button"
             onClick={() => {
-              setAgent(a.id);
-              openNew(true);
+              if (a.coordinator) return openSuki(true);
+              openNew(true, a.id);
             }}
           >
-            New thread
+            {a.coordinator ? "Ask Suki" : "New thread"}
           </button>
         ) : (
           <button

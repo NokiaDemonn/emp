@@ -9,7 +9,7 @@ use super::{Caps, DriverCmd, DriverEvent, DriverHandle, DriverSpec, Partials, Pr
 
 const CAPS: Caps = Caps { native_steer: true, native_follow_up: true, echoes_user: true };
 
-const THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+pub(crate) const THINKING_LEVELS: &[&str] = &["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 pub fn args(spec: &DriverSpec) -> Vec<String> {
     let mut args = vec!["--mode".to_string(), "rpc".to_string()];
@@ -70,11 +70,14 @@ pub fn spawn(spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedReceiver<
     tokio::spawn(async move {
         let mut mapper = Mapper { compact_at, ..Mapper::default() };
         let mut seq = 0u64;
+        let mut pending_setting = None;
+        let mut setting_error = None;
         let _ = proc.send(&json!({"id": "emp-state", "type": "get_state"})).await;
         let mut shutting_down = false;
         loop {
+            let deadline = pending_setting.as_ref().map(|(_, deadline)| *deadline).unwrap_or_else(tokio::time::Instant::now);
             tokio::select! {
-                cmd = cmd_rx.recv(), if !shutting_down => {
+                cmd = cmd_rx.recv(), if !shutting_down && pending_setting.is_none() => {
                     let (kind, message) = match cmd {
                         Some(DriverCmd::Prompt(t)) => ("prompt", Some(t)),
                         Some(DriverCmd::Steer(t)) => ("steer", Some(t)),
@@ -98,7 +101,25 @@ pub fn spawn(spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedReceiver<
                             }
                             if let Some(rec) = rec {
                                 let _ = proc.send(&rec).await;
+                                pending_setting = Some((rec["id"].clone(), tokio::time::Instant::now() + std::time::Duration::from_secs(15)));
                             }
+                            continue;
+                        }
+                        Some(DriverCmd::SetEffort { level, model }) => {
+                            // Pi reuses the active level on a model pick if it has no configured
+                            // preference. Seed its built-in default first so a reset works then too.
+                            let reset = level == "default";
+                            let thinking = if reset { "medium" } else { &level };
+                            let mut rec = json!({"id": format!("{ID_CMD}thinking"), "type": "set_thinking_level", "level": thinking});
+                            if reset
+                                && let Some(model) = model.as_deref().and_then(|m| set_model(m, &format!("{ID_CMD}model")))
+                            {
+                                rec["id"] = json!("emp-effort-reset");
+                                let _ = proc.send(&rec).await;
+                                rec = model;
+                            }
+                            let _ = proc.send(&rec).await;
+                            pending_setting = Some((rec["id"].clone(), tokio::time::Instant::now() + std::time::Duration::from_secs(15)));
                             continue;
                         }
                         Some(DriverCmd::Answer { id, value, confirmed, cancelled }) => {
@@ -127,6 +148,13 @@ pub fn spawn(spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedReceiver<
                 }
                 rec = proc.next() => {
                     let Some(rec) = rec else { break };
+                    if rec["type"] == "response" && pending_setting.as_ref().is_some_and(|(id, _)| rec["id"] == *id) {
+                        pending_setting = None;
+                        if rec["success"] != true {
+                            setting_error = Some(format!("Pi: {}", rec["error"].as_str().unwrap_or("model or effort change refused")));
+                            break;
+                        }
+                    }
                     let (events, reply) = mapper.handle(&rec);
                     if let Some(reply) = reply {
                         let _ = proc.send(&reply).await;
@@ -135,15 +163,19 @@ pub fn spawn(spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedReceiver<
                         let _ = ev_tx.send(e);
                     }
                 }
+                _ = tokio::time::sleep_until(deadline), if pending_setting.is_some() => {
+                    setting_error = Some("Pi did not acknowledge the model or effort change.".into());
+                    break;
+                }
             }
         }
         cmd_rx.close();
         proc.shutdown().await;
         let status = proc.child.wait().await.ok();
-        let error = (!shutting_down).then(|| {
+        let error = setting_error.or_else(|| (!shutting_down).then(|| {
             let code = status.and_then(|s| s.code()).map_or("signal".into(), |c| c.to_string());
             format!("pi exited ({code}): {}", proc.stderr_summary())
-        });
+        }));
         let _ = ev_tx.send(DriverEvent::Exited(error));
     });
     Ok((DriverHandle { cmds: cmd_tx, pid, caps: CAPS }, ev_rx))

@@ -8,4 +8,5 @@ Licensed under the SIL Open Font License, Version 1.1.
 The complete license is included in fonts/OFL.txt.
 
 The font is embedded as a data URL by scripts/gen-fonts.mjs for sandbox compatibility.
-Interface text and the EMP wordmark use operating-system fonts; no proprietary font files are bundled.
+Interface text uses operating-system fonts. The EMP wordmark is outlined artwork
+from the EMP site, with no ARCHES font file bundled.

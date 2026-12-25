@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, typ
 
 use crate::now_ms;
 
+mod jobs;
+pub mod memory;
+
 const MIGRATIONS: &[&str] = &[
     // 1 — initial schema
     r#"
@@ -182,6 +185,101 @@ const MIGRATIONS: &[&str] = &[
     r#"
     UPDATE agents SET autonomy = 3;
     "#,
+    // 16 — reasoning effort selected for a chat, independent of its imported transcript
+    "ALTER TABLE threads ADD COLUMN effort_pick TEXT;",
+    // 17 — an EMP name survives imports. The original title continues to track the source.
+    "ALTER TABLE threads ADD COLUMN custom_title TEXT;",
+    // 18 — a saved thread keeps its place even as newer messages arrive or its group changes.
+    "CREATE TABLE saved_threads (
+        position INTEGER PRIMARY KEY,
+        thread_id TEXT NOT NULL UNIQUE REFERENCES threads(id) ON DELETE CASCADE
+    );",
+    // 19 — standalone design projects, including their local assets and revision history.
+    "CREATE TABLE canvases (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        updated_at INTEGER NOT NULL,
+        payload TEXT NOT NULL
+    );",
+    // 20 — a handoff links an actual new thread to its starting design revision.
+    "CREATE TABLE canvas_runs (
+        canvas_id TEXT NOT NULL REFERENCES canvases(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        role TEXT NOT NULL,
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE
+    );
+    CREATE INDEX canvas_runs_project ON canvas_runs(canvas_id);
+    CREATE INDEX IF NOT EXISTS threads_assigned_by ON threads(assigned_by);",
+    // 21 — return from Saved to a design without reading every canvas and image into memory.
+    "CREATE INDEX canvases_source_thread ON canvases(json_extract(payload, '$.thread'));",
+    // 22 — owner preferences. Deleting a memory deletes every delivery receipt.
+    "CREATE TABLE memories (
+        id TEXT PRIMARY KEY, version TEXT NOT NULL UNIQUE, scope TEXT NOT NULL, text TEXT NOT NULL,
+        manual INTEGER NOT NULL, source_thread TEXT REFERENCES threads(id) ON DELETE SET NULL,
+        source_harness TEXT, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
+        UNIQUE(scope, text COLLATE NOCASE)
+    );
+    CREATE INDEX memories_scope ON memories(scope);
+    CREATE TABLE memory_receipts (
+        thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+        version TEXT NOT NULL, PRIMARY KEY(thread_id, memory_id)
+    );
+    CREATE TABLE memory_targets (
+        thread_id TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+        project_id TEXT REFERENCES projects(id) ON DELETE SET NULL
+    );
+    CREATE TRIGGER forget_canvas_memories AFTER DELETE ON canvases BEGIN
+        DELETE FROM memories WHERE json_extract(scope,'$.kind')='design' AND json_extract(scope,'$.id')=OLD.id;
+    END;",
+    // 23 — bounded local delivery and check evidence. Never stores prompts or tool output.
+    "CREATE TABLE work_reports (
+        id TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        payload TEXT NOT NULL
+    );
+    CREATE INDEX work_reports_thread ON work_reports(thread_id,id);",
+    // 24 — opt-in replacements and ten recent edits within the same scope. A move
+    // or permanent deletion removes all text from the old scope.
+    "ALTER TABLE memories ADD COLUMN conflicts_with TEXT;
+    CREATE TABLE memory_history (
+        seq INTEGER PRIMARY KEY,
+        memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+        text TEXT NOT NULL, at INTEGER NOT NULL
+    );
+    CREATE INDEX memory_history_entry ON memory_history(memory_id,seq);
+    CREATE TRIGGER memory_revision AFTER UPDATE OF version ON memories WHEN OLD.scope=NEW.scope AND OLD.text<>NEW.text BEGIN
+        INSERT INTO memory_history(memory_id,text,at) VALUES(OLD.id,OLD.text,OLD.updated_at);
+        DELETE FROM memory_history WHERE memory_id=OLD.id AND seq NOT IN (
+            SELECT seq FROM memory_history WHERE memory_id=OLD.id ORDER BY seq DESC LIMIT 10
+        );
+    END;
+    CREATE TRIGGER memory_move AFTER UPDATE OF scope ON memories WHEN OLD.scope<>NEW.scope BEGIN
+        DELETE FROM memory_history WHERE memory_id=OLD.id;
+    END;",
+    // 25 — only join native ids. Both sessions keep their own history and permissions.
+    "CREATE TABLE handoffs (
+        destination TEXT PRIMARY KEY REFERENCES threads(id) ON DELETE CASCADE,
+        source TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+        review INTEGER NOT NULL, CHECK(source<>destination)
+    );
+    CREATE INDEX handoffs_source ON handoffs(source);",
+    // 26 — versioned, approval-only skills. Pending work never becomes a receipt.
+    "ALTER TABLE memories ADD COLUMN skill TEXT;
+    ALTER TABLE memory_history ADD COLUMN skill TEXT;
+    DROP TRIGGER memory_revision;
+    CREATE TRIGGER memory_revision AFTER UPDATE OF version ON memories WHEN OLD.scope=NEW.scope AND OLD.text<>NEW.text
+        AND COALESCE(json_extract(OLD.skill,'$.pending'),0)=0 BEGIN
+        INSERT INTO memory_history(memory_id,text,at,skill) VALUES(OLD.id,OLD.text,OLD.updated_at,OLD.skill);
+        DELETE FROM memory_history WHERE memory_id=OLD.id AND seq NOT IN (
+            SELECT seq FROM memory_history WHERE memory_id=OLD.id ORDER BY seq DESC LIMIT 10
+        );
+    END;",
+    // 27 — persist independent assignments and their immutable attempt ids.
+    "CREATE TABLE agent_jobs (
+        id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, active INTEGER NOT NULL, payload TEXT NOT NULL
+    );
+    CREATE INDEX agent_jobs_recent ON agent_jobs(active,created_at);",
 ];
 
 /// Access the owner gave one chat beyond its agent's defaults, re-applied each time EMP starts
@@ -285,6 +383,20 @@ impl Store {
             tx.commit()?;
         }
         Ok(())
+    }
+
+    pub fn save_work_report(&self, thread: &str, id: &str, payload: &str) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO work_reports (id,thread_id,payload)
+            SELECT ?1, ?2, ?3 WHERE EXISTS(SELECT 1 FROM threads WHERE id=?2)", params![id, thread, payload])?;
+        self.conn.execute("DELETE FROM work_reports WHERE thread_id=?1 AND id NOT IN
+            (SELECT id FROM work_reports WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 40)", [thread])?;
+        Ok(())
+    }
+
+    pub fn work_reports(&self, thread: &str) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT payload FROM work_reports WHERE thread_id=?1 ORDER BY rowid DESC LIMIT 10")?;
+        let rows = stmt.query_map([thread], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn schema_version(&self) -> Result<i64> {
@@ -759,7 +871,7 @@ impl Store {
             clauses.push("NOT EXISTS (SELECT 1 FROM thread_group_members m WHERE m.thread_id = threads.id)");
         }
         if let Some(q) = p.query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
-            clauses.push("(title LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\')");
+            clauses.push("(COALESCE(custom_title, title) LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\')");
             let pattern = format!("%{}%", escape_like(q));
             args.push(Value::Text(pattern.clone()));
             args.push(Value::Text(pattern));
@@ -825,13 +937,49 @@ impl Store {
         Ok(g)
     }
 
+    /// Newest saves first. Read the current thread metadata, including its EMP title.
+    pub fn saved_threads(&self) -> Result<Vec<Thread>> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {} FROM saved_threads s JOIN threads t ON t.id = s.thread_id ORDER BY s.position DESC",
+            thread_cols("t")
+        ))?;
+        let rows = stmt.query_map([], thread_from_row)?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// False means there is no such thread. Repeated saves keep the original position.
+    pub fn set_thread_saved(&self, id: &str, saved: bool) -> Result<bool> {
+        if !self.conn.query_row("SELECT EXISTS(SELECT 1 FROM threads WHERE id = ?1)", [id], |r| r.get::<_, bool>(0))? {
+            return Ok(false);
+        }
+        if saved {
+            self.conn.execute("INSERT INTO saved_threads (thread_id) VALUES (?1) ON CONFLICT(thread_id) DO NOTHING", [id])?;
+        } else {
+            self.conn.execute("DELETE FROM saved_threads WHERE thread_id = ?1", [id])?;
+        }
+        Ok(true)
+    }
+
+    /// Rename only the EMP index entry. Recency, links and the harness session stay intact.
+    pub fn rename_thread(&self, id: &str, title: Option<&str>) -> Result<Option<Thread>> {
+        let title = title.map(thread_name).transpose()?;
+        if self.conn.execute("UPDATE threads SET custom_title = ?2 WHERE id = ?1", params![id, title])? == 0 {
+            return Ok(None);
+        }
+        self.get_thread(id)
+    }
+
     /// The model the owner switched this chat to, if they did.
     pub fn thread_model_pick(&self, thread_id: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT model_pick FROM threads WHERE id = ?1", [thread_id], |r| r.get(0)).optional()?.flatten())
     }
 
-    pub fn set_thread_model_pick(&self, thread_id: &str, model: &str) -> Result<()> {
-        self.conn.execute("UPDATE threads SET model_pick = ?2 WHERE id = ?1", params![thread_id, model])?;
+    /// Save the next turn's options without changing the imported transcript metadata.
+    pub fn set_thread_picks(&self, thread_id: &str, model: Option<&str>, effort: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE threads SET model_pick = COALESCE(?2, model_pick), effort_pick = ?3 WHERE id = ?1",
+            params![thread_id, model, effort],
+        )?;
         Ok(())
     }
 
@@ -901,6 +1049,23 @@ impl Store {
         }
     }
 
+    pub fn link_handoff(&self, destination: &str, origin: &emp_protocol::HandoffOrigin) -> Result<()> {
+        self.conn.execute("INSERT INTO handoffs(destination,source,review) VALUES(?1,?2,?3)",
+            params![destination, origin.thread_id, origin.review])?;
+        Ok(())
+    }
+
+    pub fn related_threads(&self, id: &str) -> Result<Vec<emp_protocol::RelatedThread>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT t.id, t.harness, COALESCE(t.custom_title, t.title), h.review, h.destination=?1
+             FROM handoffs h JOIN threads t ON t.id=CASE WHEN h.destination=?1 THEN h.source ELSE h.destination END
+             WHERE h.destination=?1 OR h.source=?1 ORDER BY h.destination=?1 DESC, t.updated_at DESC LIMIT 50")?;
+        Ok(stmt.query_map([id], |r| Ok(emp_protocol::RelatedThread {
+            thread_id: r.get(0)?, harness: Harness::parse(&r.get::<_, String>(1)?).unwrap_or(Harness::Shell),
+            title: r.get(2)?, review: r.get(3)?, source: r.get(4)?,
+        }))?.collect::<rusqlite::Result<_>>()?)
+    }
+
     pub fn get_thread(&self, id: &str) -> Result<Option<Thread>> {
         Ok(self
             .conn
@@ -909,9 +1074,18 @@ impl Store {
     }
 }
 
+/// Validate a manual name without changing the original, generated title.
+pub fn thread_name(raw: &str) -> Result<&str> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 200 || name.contains(char::is_control) {
+        bail!("Use a single line of 1–200 characters for the thread title.");
+    }
+    Ok(name)
+}
+
 const THREAD_COLS: &str = "id, harness, title, project_id, cwd, model, agent_id, parent_id, status, \
      session_id, session_path, session_home, session_profile, message_count, created_at, updated_at, \
-     import_source, import_key, import_path, automated, assigned_by";
+     import_source, import_key, import_path, automated, assigned_by, effort_pick, custom_title";
 
 /// `THREAD_COLS` of table `alias`, plus its subagent count. `model` is the owner's pick when
 /// there is one.
@@ -948,16 +1122,23 @@ fn thread_from_row(r: &Row) -> rusqlite::Result<Thread> {
 /// A thread whose columns start at index `o` (`THREAD_COLS` order).
 fn thread_from_row_at(r: &Row, o: usize) -> rusqlite::Result<Thread> {
     let harness = parse_harness(r, o + 1)?;
+    let source_title: String = r.get(o + 2)?;
+    let (title, automatic_title) = match r.get(o + 22)? {
+        Some(custom) => (custom, Some(source_title)),
+        None => (source_title, None),
+    };
     Ok(Thread {
         id: r.get(o)?,
         harness,
-        title: r.get(o + 2)?,
+        title,
+        automatic_title,
         project_id: r.get(o + 3)?,
         cwd: r.get(o + 4)?,
         model: r.get(o + 5)?,
+        effort: r.get(o + 21)?,
         agent_id: r.get(o + 6)?,
         parent_id: r.get(o + 7)?,
-        child_count: r.get(o + 21)?,
+        child_count: r.get(o + 23)?,
         assigned_by: r.get(o + 20)?,
         status: parse_status(&r.get::<_, String>(o + 8)?),
         automated: r.get(o + 19)?,
@@ -1241,19 +1422,177 @@ mod tests {
     }
 
     #[test]
-    fn a_switched_model_survives_reimport() {
+    fn suggested_replacements_need_review_and_forgotten_entries_leave_no_versions() {
+        use emp_protocol::{MemoryEdit, MemoryScope, MemoryTurn};
+        let mut s = Store::open_in_memory().unwrap();
+        s.apply_import(&[thread("pi:p", "1", Some("/r/EMP")), thread("pi:q", "1", Some("/r/EMP"))], &[]).unwrap();
+        let t = s.thread_by_import_key("pi:p").unwrap().unwrap().id;
+        let first = s.memory_target(&t).unwrap();
+        let second = s.memory_target(&s.thread_by_import_key("pi:q").unwrap().unwrap().id).unwrap();
+        let scope = MemoryScope::Project(first.project_id.clone().unwrap());
+        let old = "Always use npm.";
+        let new = "Always use pnpm.";
+        s.memory_edit(MemoryEdit::Add { scope: scope.clone(), text: old.into() }).unwrap();
+        let original = s.memories(None).unwrap().entries.remove(0);
+        let change = s.record_memories(&t, Harness::Codex, &first, &[], Some(new)).unwrap().unwrap();
+        assert_eq!(change.conflicts_with.as_ref(), Some(&original.version));
+        let request = MemoryTurn { target: second.clone(), include: vec![change.version.clone(), original.version.clone()], references: None, learn: false };
+        let delivered = s.memory_selection(&request, &second).unwrap();
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].text, old);
+        s.memory_edit(MemoryEdit::Accept { version: change.version }).unwrap();
+        let approved = s.memories(None).unwrap().entries.remove(0);
+        assert_eq!(approved.id, original.id);
+        assert_eq!(approved.text, new);
+        assert_eq!(s.memory_history(&approved.version).unwrap()[0].text, old);
+        assert!(s.memory_selection(&request, &second).unwrap().is_empty());
+        let retry = s.record_memories(&t, Harness::Pi, &first, &[], Some("Never use pnpm.")).unwrap().unwrap();
+        s.memory_edit(MemoryEdit::Edit { scope: scope.clone(), text: "Always use yarn.".into(), version: approved.version }).unwrap();
+        assert!(s.memory_edit(MemoryEdit::Accept { version: retry.version.clone() }).is_err());
+        assert_eq!(s.memories(None).unwrap().entries.len(), 2);
+        s.memory_edit(MemoryEdit::Forget { version: retry.version }).unwrap();
+        for i in 0..14 {
+            let v = s.memories(None).unwrap().entries.remove(0).version;
+            s.memory_edit(MemoryEdit::Edit { scope: scope.clone(), text: format!("Always run step {i}"), version: v }).unwrap();
+        }
+        let v = s.memories(None).unwrap().entries.remove(0).version;
+        assert_eq!(s.memory_history(&v).unwrap().len(), 10);
+        s.memory_edit(MemoryEdit::Edit { scope: MemoryScope::Personal, text: "Shared".into(), version: v }).unwrap();
+        let moved = s.memories(None).unwrap().entries.remove(0);
+        assert!(s.memory_history(&moved.version).unwrap().is_empty());
+        assert!(moved.source_thread.is_none());
+        s.memory_edit(MemoryEdit::Edit { scope: MemoryScope::Personal, text: "Edited".into(), version: moved.version }).unwrap();
+        s.memory_edit(MemoryEdit::Forget { version: s.memories(None).unwrap().entries.remove(0).version }).unwrap();
+        assert_eq!(s.conn.query_row("SELECT COUNT(*) FROM memory_history", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn shared_memory_survives_restart_and_never_scans_saved_or_imported_threads() {
+        use emp_protocol::{MemoryEdit, MemoryPolicy, MemoryTurn};
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("memory.db");
+        let mut s = Store::open(&db).unwrap();
+        let rows = ["pi:1", "pi:2", "pi:3"].map(|key| {
+            let mut t = thread(key, "1", Some(if key == "pi:3" { "/other/EMP" } else { "/usr/EMP" }));
+            t.title = "Always use purple".into();
+            t
+        });
+        s.apply_import(&rows, &[]).unwrap();
+        let [first, second, other] = rows.each_ref().map(|r| s.thread_by_import_key(&r.import_key).unwrap().unwrap().id);
+        s.set_thread_saved(&first, true).unwrap();
+        assert!(s.memories(None).unwrap().entries.is_empty());
+        let a = s.memory_target(&first).unwrap();
+        let text = "In EMP, always use the chosen highlight.";
+        let saved = s.record_memories(&first, Harness::Codex, &a, &[], Some(text)).unwrap().unwrap();
+        assert!(s.record_memories(&first, Harness::Codex, &a, &[], Some(text)).unwrap().is_none());
+        assert_eq!(saved.source_thread.as_deref(), Some(first.as_str()));
+        assert_eq!(s.memories(Some(a)).unwrap().delivered, vec![saved.version.clone()]);
+        drop(s);
+        let mut s = Store::open(&db).unwrap();
+        let b = s.memory_target(&second).unwrap();
+        let c = s.memory_target(&other).unwrap();
+        assert!(s.memories(Some(c.clone())).unwrap().entries.is_empty());
+        let turn = MemoryTurn { references: None, target: b.clone(), include: vec![saved.version.clone()], learn: false };
+        let picked = s.memory_selection(&turn, &b).unwrap();
+        assert_eq!(picked[0].text, text);
+        assert!(s.memory_selection(&turn, &c).unwrap().is_empty());
+        s.record_memories(&second, Harness::Claude, &b, &picked, None).unwrap();
+        assert!(s.memory_selection(&turn, &b).unwrap().is_empty());
+        s.memory_edit(MemoryEdit::Forget { version: saved.version }).unwrap();
+        s.apply_import(&rows, &[]).unwrap();
+        assert!(s.memories(None).unwrap().entries.is_empty());
+        assert!(s.memories(Some(b.clone())).unwrap().delivered.is_empty());
+        s.memory_edit(MemoryEdit::Policy { policy: MemoryPolicy { recall: true, learning: false } }).unwrap();
+        assert!(s.record_memories(&second, Harness::Claude, &b, &[], Some(text)).unwrap().is_none());
+        s.bind_memory_project(&second, None).unwrap();
+        assert!(s.memory_target(&second).unwrap().project_id.is_none());
+    }
+
+    #[test]
+    fn saved_threads_keep_their_order_and_original_conversations() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.apply_import(&[thread("pi:a", "1", None), thread("pi:b", "1", None)], &[]).unwrap();
+        let first = s.thread_by_import_key("pi:a").unwrap().unwrap();
+        let second = s.thread_by_import_key("pi:b").unwrap().unwrap();
+        let group = s.create_group("Work", false).unwrap();
+        s.add_to_group(&group, std::slice::from_ref(&first.id)).unwrap();
+        assert!(!s.set_thread_saved("missing", true).unwrap());
+        for id in [&first.id, &second.id, &first.id] {
+            assert!(s.set_thread_saved(id, true).unwrap());
+        }
+        assert_eq!(s.get_thread(&first.id).unwrap().unwrap().updated_at, first.updated_at);
+        s.rename_thread(&first.id, Some("Résumé")).unwrap();
+        s.apply_import(&[thread("pi:a", "2", None)], &[]).unwrap();
+        let saved = s.saved_threads().unwrap();
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0].id, second.id);
+        assert_eq!(saved[1].title, "Résumé");
+        assert_eq!(saved[1].id, first.id);
+        assert!(s.set_thread_saved(&first.id, false).unwrap());
+        assert!(s.set_thread_saved(&first.id, false).unwrap());
+        assert_eq!(s.saved_threads().unwrap().len(), 1);
+        assert_eq!(s.list_groups().unwrap()[0].threads[0].id, first.id);
+        assert_eq!(s.list_threads(&ThreadsListParams::default()).unwrap().total, 2);
+        s.conn.execute("DELETE FROM threads WHERE id = ?1", [&second.id]).unwrap();
+        assert!(s.saved_threads().unwrap().is_empty());
+    }
+
+    #[test]
+    fn custom_title_survives_import_and_resets_to_latest_source() {
+        let mut s = Store::open_in_memory().unwrap();
+        let mut t = thread("pi:m", "1", Some("/r/one"));
+        s.apply_import(std::slice::from_ref(&t), &[]).unwrap();
+        let original = s.thread_by_import_key("pi:m").unwrap().unwrap();
+        let id = &original.id;
+        let group = s.create_group("Work", false).unwrap();
+        s.add_to_group(&group, std::slice::from_ref(id)).unwrap();
+
+        let saved = s.rename_thread(id, Some("  UI_50% — 修正  ")).unwrap().unwrap();
+        assert_eq!(saved.title, "UI_50% — 修正");
+        assert_eq!(saved.automatic_title.as_deref(), Some("title pi:m"));
+        assert_eq!(saved.updated_at, original.updated_at);
+        assert_eq!(saved.session.session_id, original.session.session_id);
+        assert_eq!(s.list_groups().unwrap()[0].threads[0].title, saved.title);
+        let search = |s: &Store, q: &str| s.list_threads(&ThreadsListParams {
+            query: Some(q.into()), ..Default::default()
+        }).unwrap().total;
+        assert_eq!(search(&s, "ui_50%"), 1);
+        assert_eq!(search(&s, "title pi:m"), 0);
+        assert_eq!(search(&s, "50%%"), 0);
+        assert_eq!(search(&s, "/r/one"), 1);
+        for invalid in ["", "   ", "two\nlines", &"x".repeat(201)] {
+            assert!(s.rename_thread(id, Some(invalid)).is_err());
+        }
+        assert!(s.rename_thread("missing", Some("Test")).unwrap().is_none());
+
+        t.title = "Updated source".into();
+        t.fingerprint = "2".into();
+        s.apply_import(&[t], &[]).unwrap();
+        let imported = s.thread_by_import_key("pi:m").unwrap().unwrap();
+        assert_eq!(imported.title, saved.title);
+        assert_eq!(imported.automatic_title.as_deref(), Some("Updated source"));
+        let reset = s.rename_thread(id, None).unwrap().unwrap();
+        assert_eq!(reset.automatic_title, None);
+        assert_eq!(reset.title, "Updated source");
+        assert_eq!(search(&s, "ui_50%"), 0);
+        assert_eq!(search(&s, "updated"), 1);
+    }
+
+    #[test]
+    fn model_and_effort_picks_survive_reimport() {
         let mut s = Store::open_in_memory().unwrap();
         let mut t = thread("pi:m", "1", None);
         t.model = Some("openai/gpt-6.1-sol".into());
         s.apply_import(std::slice::from_ref(&t), &[]).unwrap();
         let id = s.thread_by_import_key("pi:m").unwrap().unwrap().id;
         assert_eq!(s.thread_model_pick(&id).unwrap(), None);
-        s.set_thread_model_pick(&id, "openai/gpt-6-luna").unwrap();
+        s.set_thread_picks(&id, Some("openai/gpt-6-luna"), Some("max")).unwrap();
         t.fingerprint = "2".into();
         s.apply_import(&[t], &[]).unwrap();
         assert_eq!(s.get_thread(&id).unwrap().unwrap().model.as_deref(), Some("openai/gpt-6-luna"));
         assert_eq!(s.thread_by_import_key("pi:m").unwrap().unwrap().model.as_deref(), Some("openai/gpt-6-luna"));
         assert_eq!(s.thread_model_pick(&id).unwrap().as_deref(), Some("openai/gpt-6-luna"));
+        assert_eq!(s.get_thread(&id).unwrap().unwrap().effort.as_deref(), Some("max"));
 
         assert!(s.thread_grants(&id).unwrap().is_empty());
         s.add_thread_grants(&id, &Grants { dirs: vec!["/a".into()], rules: vec!["Bash(ls)".into()] }).unwrap();
@@ -1405,8 +1744,8 @@ mod tests {
     #[test]
     fn devices_pair_list_touch_and_revoke() {
         let s = Store::open_in_memory().unwrap();
-        let d = s.create_device("  Demo's iPhone  ", "hash-1").unwrap();
-        assert_eq!(d.name, "Demo's iPhone");
+        let d = s.create_device("  Luca's iPhone  ", "hash-1").unwrap();
+        assert_eq!(d.name, "Luca's iPhone");
         assert!(s.create_device("dup", "hash-1").is_err(), "token hashes are unique");
         s.touch_device(&d.id).unwrap();
         assert!(s.list_devices().unwrap()[0].last_seen_at.is_some());

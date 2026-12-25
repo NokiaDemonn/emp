@@ -3,6 +3,8 @@
 // The transport is NOT part of the host: the host builds an `EmpClient` from its own
 // `TransportFactory` and passes the client to <EmpWorkspace> next to the host.
 
+import type { PromptReview, PromptReviewParams } from "@emp/protocol";
+
 export type EmpHostKind = "emp-desktop" | "orion-plugin" | "browser";
 
 export interface Disposable {
@@ -35,8 +37,57 @@ export interface EmpClipboard {
   write(text: string): Promise<void>;
 }
 
+/** Supplied only by a host that draws its window frame inside the workspace. */
+export interface EmpWindowControls {
+  minimize(): void;
+  toggleMaximize(): void;
+  close(): void;
+  startDragging(): void;
+  /** Reports the initial state and subsequent changes. Returns an unsubscribe function. */
+  onMaximizedChange(cb: (maximized: boolean) => void): () => void;
+}
+
+/** Partial and final events contain the transcript of the entire recording, including earlier phrases. */
+export type DictationUpdate = {
+  kind: "listening" | "partial" | "finishing" | "final" | "cancelled" | "error";
+  text: string;
+};
+export interface DictationSession {
+  finish(): void;
+  cancel(): void;
+}
+
+export type PreviewTarget = { kind: "file" | "web"; value: string };
+export type PreviewStatus = {
+  loading: boolean;
+  url?: string;
+  title?: string;
+  back?: boolean;
+  forward?: boolean;
+  error?: string;
+};
+export interface PreviewSession extends Disposable {
+  navigate(action: "back" | "forward" | "reload"): void;
+  /** Resize or suspend the content surface without reloading the project. */
+  layout(width: number | null, hidden: boolean): void;
+  snapshot?(): Promise<Blob>;
+}
+export interface PreviewHost {
+  /** Only the host can create a browsing context. Never expose workspace credentials to it. */
+  mount(element: HTMLElement, target: PreviewTarget, report: (status: PreviewStatus) => void): PreviewSession;
+  /** An explicitly opened, validated local picture. Only use as an image source. */
+  readImage?(path: string): Promise<Blob>;
+  pickFile?(): Promise<string | null>;
+}
+
 export interface EmpHost {
+  preview?: PreviewHost;
+  /** Desktop can use its bundled one-shot reviewer independently of the running login item. */
+  reviewPrompt?(params: PromptReviewParams): Promise<PromptReview>;
+  /** Only available when this host provides voice input. Start from a user gesture. */
+  dictate?(report: (update: DictationUpdate) => void): DictationSession;
   kind: EmpHostKind;
+  windowControls?: EmpWindowControls;
   /** System notification. `onClick` runs when the user clicks it (hosts that can route clicks). */
   notify(title: string, body?: string, onClick?: () => void): void;
   /** Notification permission: "granted" | "denied" | "default" (not asked yet). Absent = always allowed. */
@@ -48,6 +99,11 @@ export interface EmpHost {
   /** Desktop only; the Orion plugin declares commands in its manifest instead. */
   registerCommand?(cmd: EmpCommand): Disposable;
   setBadge?(count: number): void;
-  openExternal?(url: string): void;
+  /** Web links only. Native hosts can report a failure to launch the browser. */
+  openExternal?(url: string): void | Promise<boolean>;
+  /** Local files on the host Mac. A modified click reveals the target in Finder. */
+  openFile?(path: string, reveal: boolean): Promise<void>;
   clipboard?: EmpClipboard;
+  /** A user-initiated download. Hosts without a file picker can leave this out. */
+  download?(name: string, data: Blob): void | Promise<boolean>;
 }

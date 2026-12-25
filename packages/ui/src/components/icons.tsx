@@ -23,6 +23,19 @@ function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
   );
 }
 
+export const IconMemory = () => (
+  <Icon>
+    <path d="M2 4.5 8 1.6l6 2.9-6 2.9-6-2.9ZM2 8l6 2.9L14 8M2 11.5l6 2.9 6-2.9" />
+  </Icon>
+);
+
+export const IconMic = () => (
+  <Icon>
+    <rect x="5.5" y="1.5" width="5" height="8" rx="2.5" />
+    <path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
+  </Icon>
+);
+
 export const IconPlus = () => (
   <Icon>
     <path d="M8 3.5v9M3.5 8h9" />
@@ -42,13 +55,7 @@ export const IconTerminal = () => (
   </Icon>
 );
 
-/** Suki, the coordinator: a small face. */
-export const IconSuki = () => (
-  <Icon>
-    <rect x="2.25" y="2.75" width="11.5" height="10.5" rx="4" />
-    <path d="M6 7v.5M10 7v.5M6.25 10c.9.75 2.6.75 3.5 0" />
-  </Icon>
-);
+export { IconSuki } from "./SukiOrb";
 
 export const IconServer = () => (
   <Icon>
@@ -56,6 +63,10 @@ export const IconServer = () => (
     <rect x="2.25" y="8.75" width="11.5" height="4.5" rx="1.5" />
     <path d="M5 5h.01M5 11h.01M8 5h3M8 11h3" />
   </Icon>
+);
+
+export const IconTransfer = () => (
+  <Icon><path d="M3 3v5a5 5 0 0 0 5 5h5m-3-3 3 3-3 2M3 8c4 0 4-5 8-5h2m-3-2 3 2-3 3" /></Icon>
 );
 
 export const IconAgents = () => (
@@ -103,6 +114,25 @@ export const IconInfo = () => (
   <Icon>
     <circle cx="8" cy="8" r="5.75" />
     <path d="M8 7.25V11M8 5h.01" />
+  </Icon>
+);
+
+export const IconMinimize = () => (
+  <Icon size={14}>
+    <path d="M3 8h10" />
+  </Icon>
+);
+
+export const IconRestore = () => (
+  <Icon>
+    <path d="M9.5 2.75V6.5h3.75M9.5 6.5l4-4M2.75 9.5H6.5v3.75M6.5 9.5l-4 4" />
+  </Icon>
+);
+
+export const IconSideBySide = () => (
+  <Icon>
+    <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1" />
+    <path d="M7.5 3v10M4 5.5h1.3M4 8h1.3" />
   </Icon>
 );
 
@@ -245,6 +275,18 @@ export const IconMenu = () => (
   </Icon>
 );
 
+export const IconPencil = () => (
+  <Icon>
+    <path d="m2.5 13.5.8-3.4 7.8-7.8a1.1 1.1 0 0 1 1.6 0l1 1a1.1 1.1 0 0 1 0 1.6l-7.8 7.8-3.4.8ZM9.6 3.8l2.6 2.6" />
+  </Icon>
+);
+
+export const IconBookmark = ({ filled }: { filled?: boolean }) => (
+  <Icon>
+    <path d="M3.5 2h9v12L8 11l-4.5 3Z" fill={filled ? "currentColor" : "none"} />
+  </Icon>
+);
+
 export const IconPin = () => (
   <Icon size={13}>
     <path d="M9.5 2.5 13.5 6.5M10.5 3.5 7 7l-2.5.5L3.5 8.5l4 4 1-1L9 9l3.5-3.5M5.5 10.5 2.5 13.5" />
@@ -282,5 +324,24 @@ export const IconGoal = () => (
     <circle cx="8" cy="8" r="5.5" />
     <circle cx="8" cy="8" r="2.5" />
     <path d="M8 8l5-5M11 3h2v2" />
+  </Icon>
+);
+
+export const IconExternal = () => (
+  <Icon>
+    <path d="M7 3H3v10h10V9M9 2.5h4.5V7M7.5 8.5l6-6" />
+  </Icon>
+);
+
+export const IconCapture = () => (
+  <Icon>
+    <path d="M2 4.5h2.5l1.4-2h4.2l1.4 2H14a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H2a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1Z" />
+    <circle cx="8" cy="8.75" r="2.5" />
+  </Icon>
+);
+
+export const IconFit = () => (
+  <Icon>
+    <path d="M2 2v12M14 2v12M4 8h8M6 6 4 8l2 2M10 6l2 2-2 2" />
   </Icon>
 );

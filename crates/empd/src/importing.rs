@@ -11,6 +11,44 @@ use emp_protocol::{
 
 use crate::state::State;
 
+/// A fresh workspace must wait for a choice in setup or Sources. Older workspaces
+/// continue refreshing sources they have already successfully indexed.
+fn previous_sources(store: &emp_core::Store) -> Result<Vec<ImportSourceKind>> {
+    let mut kinds = Vec::new();
+    for kind in ImportSourceKind::ALL {
+        if store.last_import_at(kind)?.is_some() {
+            kinds.push(kind);
+        }
+    }
+    Ok(kinds)
+}
+
+pub async fn startup(state: &State) -> Result<ImportReport> {
+    let kinds = state.with_store(|s| previous_sources(s)).await?;
+    if kinds.is_empty() {
+        return Ok(ImportReport { sources: Vec::new() }); // run(&[]) means ALL
+    }
+    run(state, &kinds).await
+}
+
+/// Before a source has been enabled, index only this chat. Do not record a successful
+/// history import or import other agents just because the user spoke to Suki.
+pub async fn sync_session(state: &State, kind: ImportSourceKind, key: String) -> Result<()> {
+    if state.with_store(move |s| s.last_import_at(kind)).await?.is_some() {
+        run(state, &[kind]).await?;
+        return Ok(());
+    }
+    let _guard = state.import_lock.lock().await;
+    let threads = tokio::task::spawn_blocking(move || -> Result<_> {
+        let mut ctx = ScanCtx::session(key);
+        emp_import::by_kind(kind).scan(&mut ctx)?;
+        Ok(ctx.threads)
+    })
+    .await??;
+    state.with_store(move |s| s.apply_import(&threads, &[])).await?;
+    Ok(())
+}
+
 /// Imports `kinds` (all sources when empty), one source at a time. A failing source is
 /// reported and doesn't stop the others. Concurrent calls wait for the running import.
 pub async fn run(state: &State, kinds: &[ImportSourceKind]) -> Result<ImportReport> {
@@ -100,4 +138,21 @@ fn progress(state: &State, source: ImportSourceKind, message: &str) {
         notifications::IMPORT_PROGRESS,
         ImportProgress { source, message: message.to_string() },
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_only_refreshes_successful_history_imports() {
+        let store = emp_core::Store::open_in_memory().unwrap();
+        assert!(previous_sources(&store).unwrap().is_empty());
+        let failed = store.begin_import_run(ImportSourceKind::Pi).unwrap();
+        store.finish_import_run(failed, "{}", Some("failed")).unwrap();
+        store.begin_import_run(ImportSourceKind::Claude).unwrap();
+        let done = store.begin_import_run(ImportSourceKind::Codex).unwrap();
+        store.finish_import_run(done, "{}", None).unwrap();
+        assert_eq!(previous_sources(&store).unwrap(), [ImportSourceKind::Codex]);
+    }
 }

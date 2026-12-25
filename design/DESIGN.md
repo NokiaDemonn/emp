@@ -2,7 +2,9 @@
 
 > **v3 colours (2026-10-20):** EMP is white and red, the owner's own palette (see `tokens.json` `color.$comment`). Where this file says "blue" or "Nous blue" for the accent, read EMP red `#e8173f`. Layout and components still follow Hermes.
 
-<!-- Visual reference: Hermes Agent desktop, MIT, © Nous Research. -->
+<!-- Written by Hermes (design agent). Code agents (pi, Claude Code, Codex) read this and tokens.json; they never invent tokens. -->
+<!-- v2, 2026-10-19: the owner asked to copy the Hermes Agent desktop app's look exactly. Measured from the running app (theme "Nous" light); Hermes Agent is MIT, © Nous Research. Supersedes v1 (graphite + ember). -->
+
 ## Direction
 
 EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. The values were read from the running app's computed styles, not eyeballed.
@@ -13,13 +15,13 @@ EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. 
   - ink: `#1f2328` at 94 / 74 / 54 / 36 %
   - hairlines: `#d0d7de`
 - **Accent:** one Nous blue `#0053fd`. Use it for the section labels, the active tab underline, links and focus, and for the primary button.
-- **Type:** the system font (SF Pro on macOS); JetBrains Mono for code; the system font for the `EMP` wordmark: the sidebar brand and the big empty-screen mark, set at regular weight (no faux bold).
+- **Type:** the system font (SF Pro on macOS); JetBrains Mono for code; outlined SVG artwork (`EmpWordmark.tsx`) for the `EMP` wordmark in the sidebar brand and empty screen.
 
 ## Layout
 
 - **Two columns + status bar.**
   - **Sidebar** (`layout.sidebar`):
-    - `Threads / Agents` underline tabs
+    - `Threads / Saved / Agents` underline tabs
     - nav (New thread ⌘N, Terminals, Projects, Agents, Sources, Settings ⌘,)
     - borderless search
     - `LIVE` and `THREADS` sections, with date groups (hairline after the label)
@@ -34,12 +36,15 @@ EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. 
 
 ## Rules
 
-- **Corners:** nearly square (2–3px; 5px on the composer). No glows, no gradients, no card-in-card.
+- **Corners** are nearly square (2–3px, 5px on the composer). Avoid nested cards. Keep the frosted glass on the window rail and Spotlight pins subtle.
+- **Spotlight pins** are square and borderless. Use the window rail’s reflection over a faint translucent tint from the workspace highlight or the chat’s custom colour. Keep the options button inline. A slim highlight fades at the ends along the active chat’s leading edge. Reserve outlines for keyboard focus and drag targets. Omit the pin icon. Reduce Transparency switches the glass to a solid tint.
+- **Saved threads** are square tiles with a bookmark cut into the top edge, a title and a short activity line. The grid adapts to the sidebar width. Saving keeps the original thread in place and works independently of Spotlight.
 - **Labels:** sections use 10.24px semibold uppercase, tracked 0.16em, in blue, with a dither square. Date groups and table headers use the same size, tracked 0.12em, at 36% ink.
 - **Tabs:** 11px medium uppercase, tracked 0.025em, with a 2px blue underline when active.
 - **Phone layout:** below 720px of workspace width (`data-compact`, measured with a ResizeObserver, never the viewport), the sidebar becomes a drawer behind a menu button in the tab bar, the status bar, shortcut hints and desktop-only controls hide, Settings becomes a full sheet with the rail as a scrolling row, and the composer puts its pickers under the message. Safe-area insets pad the edges.
-- **Current chat (Hermes):** the open thread's row gets the active band (accent 8% over 5% ink) and medium-weight full ink. Truncated titles in rows and tabs scroll their hidden tail into view on hover (`lib/marquee.ts`).
-- **Rows:** 13px at 74% ink with a grey bullet. The active row gets the 6.9% blue tint; hover gets the 4% tint. Live threads tint the bullet: blue = running, amber = in terminal, red = failed.
+- **Preview:** Local pictures open at their own aspect ratio above a softly dimmed workspace. Keep the filename and controls close to the image. Docked pictures sit directly on the workspace background. Live pages can fill the split or sit inside a centred desktop or phone screen.
+- **Current chat:** the open thread's row uses the full workspace Highlight colour, with contrasting medium-weight text, metadata and controls. Truncated titles in rows and tabs scroll their hidden tail into view on hover (`lib/marquee.ts`).
+- **Rows:** 13px at 74% ink with a grey bullet. Hover gets the 4% tint. Live threads tint the bullet: accent = running, amber = in terminal, red = failed. On the selected row the bullet follows the contrasting ink.
 - **Ink tiers** (`text` / `secondary` / `muted` / `faint`): use these for hierarchy rather than extra weights.
 - **Owner overrides (Settings):**
   - **Highlight colour** (a colour wheel plus a brightness slider and hex field): replaces `color.accent`. It is still the one accent. With a non-default accent, `accentHover`, `accentSoft`, `hover`, `selected`, `composerLine` and `running` are mixed from it (`color-mix`); the default keeps the exact Nous values.
@@ -75,6 +80,6 @@ EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. 
 
 ## References
 
-- Hermes Agent desktop: its design guidance, styles, and theme presets ("nous" = GitHub Light Default).
+- Hermes Agent desktop, `~/.hermes/hermes-agent/apps/desktop`: its `DESIGN.md`, `src/styles.css`, and theme presets ("nous" = GitHub Light Default).
 - `design/tokens.json` v2: the EMP mapping.
-- `packages/ui/FONTS-LICENSE.txt`: JetBrains Mono is OFL; the public wordmark uses system fonts.
+- `packages/ui/FONTS-LICENSE.txt`: JetBrains Mono is OFL. No commercial font files are bundled; the EMP wordmark is outlined SVG artwork.

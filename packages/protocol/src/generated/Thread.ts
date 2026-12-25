@@ -7,7 +7,11 @@ import type { ThreadStatus } from "./ThreadStatus";
 /**
  * One conversation with one agent on one task.
  */
-export type Thread = { id: string, harness: Harness, title: string, projectId: string | null, cwd: string | null, model: string | null, agentId: string | null, parentId: string | null, 
+export type Thread = { id: string, harness: Harness, title: string, 
+/**
+ * Present when the owner has renamed this thread. Tracks the latest automatic title.
+ */
+automaticTitle?: string, projectId: string | null, cwd: string | null, model: string | null, effort?: string, agentId: string | null, parentId: string | null, 
 /**
  * Subagent threads under this one.
  */

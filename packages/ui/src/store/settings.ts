@@ -1,7 +1,8 @@
 // UI settings: theme colour and layout. Stored as one JSON value in host.prefs, so they follow
 // the host (desktop app or Orion plugin) and never touch the daemon.
 
-import { isDark, isHex } from "../lib/color";
+import type { PromptWeb } from "@emp/protocol";
+import { isDark, isHex, luminance } from "../lib/color";
 
 /** The default accent: the token value (`color.accent`), i.e. no override. ("nous" is an older name for it.) */
 export const DEFAULT_ACCENT = "default";
@@ -17,12 +18,19 @@ const LEGACY_ACCENTS: Record<string, string> = {
   graphite: "#1f2328",
 };
 
-export const NAV_IDS = ["suki", "new", "terminals", "servers", "schedules", "projects", "agents", "sources", "settings"] as const;
+/** Always shown in this order above Spotlight when enabled. */
+export const SIDEBAR_NAV = ["suki", "new", "preview"] as const;
+export const NAV_IDS = [...SIDEBAR_NAV, "terminals", "servers", "schedules", "projects", "agents", "sources", "settings"] as const;
 export type NavId = (typeof NAV_IDS)[number];
+
+export function isSidebarNav(id: NavId): id is typeof SIDEBAR_NAV[number] {
+  return SIDEBAR_NAV.some((item) => item === id);
+}
 
 export const NAV_LABELS: Record<NavId, string> = {
   suki: "Suki",
   new: "New thread",
+  preview: "Preview",
   terminals: "Terminals",
   servers: "Dev servers",
   schedules: "Scheduled",
@@ -91,8 +99,10 @@ export interface UiSettings {
   statusBar: boolean;
   /** "readable" centres the transcript and composer at `layout.content`. */
   threadWidth: "full" | "readable";
-  /** Picked first in the New thread composer; null = the first agent. */
+  /** Used for each new thread. Null picks the first available chat agent. */
   defaultAgentId: string | null;
+  coachMode: "off" | "suggest" | "auto";
+  coachWeb: PromptWeb;
   /** System notifications when a reply finishes, fails or needs input while you're elsewhere. */
   notifications: boolean;
 }
@@ -100,7 +110,7 @@ export interface UiSettings {
 export const SIDEBAR_SCALE_MIN = 0.8;
 export const SIDEBAR_SCALE_MAX = 1.8;
 
-export const DEFAULT_LAYOUT: Omit<UiSettings, "accent" | "background" | "defaultAgentId" | "savedLayouts" | "notifications" | "expandedGroups"> = {
+export const DEFAULT_LAYOUT: Omit<UiSettings, "accent" | "background" | "coachMode" | "coachWeb" | "defaultAgentId" | "savedLayouts" | "notifications" | "expandedGroups"> = {
   interfaceMode: "advanced",
   sidebarSide: "left",
   sidebarScale: 1,
@@ -115,6 +125,8 @@ export const DEFAULT_SETTINGS: UiSettings = {
   accent: DEFAULT_ACCENT,
   background: null,
   defaultAgentId: null,
+  coachMode: "suggest",
+  coachWeb: "whenUseful",
   savedLayouts: [],
   notifications: true,
   expandedGroups: [],
@@ -154,6 +166,8 @@ export function normalizeSettings(raw: unknown): UiSettings {
     expandedGroups: Array.isArray(r.expandedGroups) ? [...new Set(r.expandedGroups.filter((g): g is string => typeof g === "string"))].slice(0, 200) : [],
     statusBar: typeof r.statusBar === "boolean" ? r.statusBar : d.statusBar,
     threadWidth: r.threadWidth === "readable" ? "readable" : "full",
+    coachMode: r.coachMode === "off" || r.coachMode === "auto" ? r.coachMode : d.coachMode,
+    coachWeb: r.coachWeb === "off" || r.coachWeb === "always" ? r.coachWeb : d.coachWeb,
     defaultAgentId: typeof r.defaultAgentId === "string" && r.defaultAgentId ? r.defaultAgentId : null,
     notifications: typeof r.notifications === "boolean" ? r.notifications : d.notifications,
   };
@@ -197,14 +211,18 @@ function normalizeNav(raw: unknown): NavEntry[] {
     out.splice(prev + 1, 0, { id, visible: true });
     seen.add(id);
   });
-  return out;
+  // Older layouts could place either sidebar action among the menu items.
+  return [
+    ...SIDEBAR_NAV.map((id) => out.find((item) => item.id === id)!),
+    ...out.filter((item) => !isSidebarNav(item.id)),
+  ];
 }
 
 /** Moves nav item `id` by `delta` places. */
 export function moveNav(nav: NavEntry[], id: NavId, delta: number): NavEntry[] {
   const from = nav.findIndex((e) => e.id === id);
   const to = from + delta;
-  if (from < 0 || to < 0 || to >= nav.length) return nav;
+  if (from < SIDEBAR_NAV.length || to < SIDEBAR_NAV.length || to >= nav.length) return nav;
   const next = nav.slice();
   const [item] = next.splice(from, 1);
   next.splice(to, 0, item!);
@@ -215,7 +233,14 @@ export function moveNav(nav: NavEntry[], id: NavId, delta: number): NavEntry[] {
 export function settingsStyle(s: UiSettings): Record<string, string> {
   const vars: Record<string, string> = {};
   if (isCustomAccent(s.accent)) vars["--emp-color-accent"] = s.accent;
-  if (s.background) vars["--emp-color-background"] = s.background;
+  if (s.background) {
+    vars["--emp-color-background"] = s.background;
+    // Keep the glass clear on charcoal and white. Near the theme's ink
+    // changeover a neutral layer behind the text keeps small labels legible.
+    const light = Math.sqrt(luminance(s.background));
+    const veil = isDark(s.background) ? (light - 0.12) * 1.25 : (0.74 - light) * 1.55;
+    if (veil > 0) vars["--emp-pin-veil"] = String(veil);
+  }
   if (s.sidebarScale !== 1) vars["--emp-sidebar-scale"] = String(s.sidebarScale);
   return vars;
 }
@@ -224,6 +249,7 @@ export function settingsStyle(s: UiSettings): Record<string, string> {
 export function settingsAttrs(s: UiSettings): Record<string, string | undefined> {
   return {
     "data-accent": isCustomAccent(s.accent) ? "custom" : undefined,
+    "data-light-accent": isCustomAccent(s.accent) && !isDark(s.accent) ? "" : undefined,
     "data-bg": s.background ? "custom" : undefined,
     "data-tone": s.background && isDark(s.background) ? "dark" : undefined,
     "data-sidebar": s.sidebarSide,

@@ -71,6 +71,10 @@ pub fn spawn(mut spec: DriverSpec) -> Result<(DriverHandle, mpsc::UnboundedRecei
                     spec.model = Some(m);
                     continue;
                 }
+                DriverCmd::SetEffort { level, .. } => {
+                    spec.effort = (level != "default").then_some(level);
+                    continue;
+                }
                 DriverCmd::Shutdown => break,
             };
             let _ = ev_tx.send(DriverEvent::TurnStarted);

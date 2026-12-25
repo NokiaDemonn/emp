@@ -8,13 +8,14 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
-  useState,
   type KeyboardEvent,
 } from "react";
 import type { TranscriptItem } from "@emp/protocol";
+import { SukiAssignments } from "../components/Assignments";
 import { CommandCard, QuestionCards } from "../components/ChatCards";
 import {
   AttachButton,
+  useComposerHeight,
   DraftFiles,
   DropHint,
   MessageFiles,
@@ -24,21 +25,27 @@ import {
   useFileDrop,
   usePasteFiles,
 } from "../components/ComposerParts";
-import { Markdown } from "../components/Markdown";
-import { Picker, type PickerOption } from "../components/Picker";
+import { usePromptCoach } from "../components/PromptCoach";
+import { useDictation } from "../components/Dictation";
+import { LiveActivity } from "../components/LiveActivity";
+import { MarkdownDirectory } from "../components/Markdown";
+import { EffortPicker, Picker, type PickerOption } from "../components/Picker";
 import { isCopilotModel } from "../lib/models";
 import {
   IconClose,
   IconExpand,
   IconPlus,
   IconSend,
+  IconSettings,
   IconStop,
   IconSuki,
 } from "../components/icons";
 import { folderLines, splitAttachments } from "../lib/attach";
-import { cleanTitle, scheduleDone, stripContext } from "../lib/format";
+import { threadTitle } from "../store/threadTitles";
+import { cleanTitle, stripContext } from "../lib/format";
 import { formatShort } from "../lib/time";
 import { useWorkspace } from "../store/context";
+import { useCompact } from "../components/PhoneSheet";
 import { coordinatorAgent, liveFor, SUKI_DRAFT } from "../store/workspace";
 
 const INACTIVE_MS = 72 * 3_600_000;
@@ -50,14 +57,27 @@ const SUGGESTIONS = [
   "Which dev servers can I stop?",
 ];
 
+/** On phones a selected thread replaces the full-screen conversation. */
+function useOpenThreadFromSuki() {
+  const compact = useCompact();
+  const close = useWorkspace((s) => s.setSukiOpen);
+  const openThread = useWorkspace((s) => s.openThread);
+  return (id: string) => {
+    if (compact) close(false);
+    return openThread(id);
+  };
+}
+
 export function SukiPanel() {
   const suki = useWorkspace((s) => s.suki);
+  const edits = useWorkspace((s) => s.titleEdits);
   const chats = useWorkspace((s) => s.sukiChats);
   const setOpen = useWorkspace((s) => s.setSukiOpen);
+  const setup = useWorkspace((s) => s.setWelcome);
   const select = useWorkspace((s) => s.selectSukiChat);
-  const openThread = useWorkspace((s) => s.openThread);
+  const openThread = useOpenThreadFromSuki();
   const now = useWorkspace((s) => s.now);
-  const drop = useFileDrop(SUKI_DRAFT);
+  const drop = useFileDrop(suki.threadId ?? SUKI_DRAFT);
   const current = chats.data?.find((t) => t.id === suki.threadId) ?? null;
 
   const options = useMemo<PickerOption[]>(() => {
@@ -66,7 +86,7 @@ export function SukiPanel() {
       { id: NEW_CHAT, label: "New conversation" },
       ...list.map((t) => ({
         id: t.id,
-        label: cleanTitle(t.title),
+        label: threadTitle(t, edits),
         detail: formatShort(t.updatedAt, now),
         group:
           now - t.updatedAt > INACTIVE_MS
@@ -74,7 +94,7 @@ export function SukiPanel() {
             : "Conversations",
       })),
     ];
-  }, [chats.data, now]);
+  }, [chats.data, now, edits]);
 
   return (
     <aside
@@ -94,7 +114,7 @@ export function SukiPanel() {
           <Picker
             label={
               suki.threadId
-                ? cleanTitle(current?.title ?? "Conversation")
+                ? (current ? threadTitle(current, edits) : "Conversation")
                 : "Suki"
             }
             title="Conversations"
@@ -103,6 +123,10 @@ export function SukiPanel() {
             onChange={(id) => select(id === NEW_CHAT ? null : id)}
           />
         </div>
+        <SukiAssignments />
+        <button type="button" className="emp-icon-button" title="Set up Suki" aria-label="Set up Suki" onClick={() => setup(true)}>
+          <IconSettings />
+        </button>
         <button
           type="button"
           className="emp-icon-button"
@@ -133,7 +157,9 @@ export function SukiPanel() {
           <IconClose />
         </button>
       </header>
-      <SukiTranscript />
+      <MarkdownDirectory value={current?.cwd ?? null}>
+        <SukiTranscript />
+      </MarkdownDirectory>
       <SukiComposer />
     </aside>
   );
@@ -146,17 +172,33 @@ function SukiTranscript() {
   );
   const send = useWorkspace((s) => s.sendToSuki);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const { tail, partial } = suki.pending ?? suki;
   const rows = useMemo(
-    () => pairTools([...suki.items, ...suki.tail]),
-    [suki.items, suki.tail],
+    () => pairTools([...suki.items, ...tail]),
+    [suki.items, tail],
   );
   const working = running || (suki.sending && !!suki.pending);
+
+  // A keyboard resize should keep the last reply visible unless the reader scrolled up.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let following = true;
+    const scroll = () => { following = el.scrollHeight - el.scrollTop - el.clientHeight <= 2; };
+    const observer = new ResizeObserver(() => { if (following) el.scrollTop = el.scrollHeight; });
+    el.addEventListener("scroll", scroll, { passive: true });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", scroll);
+    };
+  }, []);
 
   // Follow the conversation (it's short-lived and read from the bottom).
   useLayoutEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
-  }, [rows.length, suki.partial?.text, suki.pending, working]);
+  }, [rows.length, partial?.text, suki.pending, working]);
 
   const empty = !suki.threadId && !suki.pending;
   return (
@@ -190,26 +232,7 @@ function SukiTranscript() {
       {rows.map((r, i) => (
         <SukiRow key={i} row={r} />
       ))}
-      {suki.pending && <UserBubble text={suki.pending} raw={suki.pending} />}
-      {suki.partial?.kind === "assistant" && (
-        <div
-          className="emp-suki__msg emp-msg"
-          data-kind="assistant"
-          data-streaming="true"
-        >
-          <Markdown className="emp-prose" text={scheduleDone(suki.partial.text).text} />
-        </div>
-      )}
-      {working && !(suki.partial?.kind === "assistant") && (
-        <div className="emp-working" role="status">
-          <span className="emp-working__dots" aria-hidden="true">
-            <span />
-            <span />
-            <span />
-          </span>
-          {suki.pending ? "Starting Suki" : "Working"}
-        </div>
-      )}
+      <LiveActivity suki partial={partial} status={working ? (suki.pending ? "Starting Suki…" : "Working") : null} />
     </div>
   );
 }
@@ -314,7 +337,8 @@ function ToolRow({
   output: string | null;
   isError: boolean;
 }) {
-  const openThread = useWorkspace((s) => s.openThread);
+  const openThread = useOpenThreadFromSuki();
+  const edits = useWorkspace((s) => s.titleEdits);
   const tool = name.replace(/^mcp__emp__/, "");
   const args = (parse(input) ?? {}) as Record<string, unknown>;
   const result = parse(output);
@@ -425,7 +449,7 @@ function ToolRow({
               onClick={() => void openThread(l.id)}
             >
               <span className="emp-truncate">
-                {cleanTitle(l.title) || "Thread"}
+                {edits.get(l.id) ?? cleanTitle(l.title)}
               </span>
               {l.status && (
                 <span className="emp-suki__thread-status">{l.status}</span>
@@ -452,6 +476,7 @@ function UserBubble({ text: shown, raw }: { text: string; raw: string }) {
 }
 
 function SukiComposer() {
+  const compact = useCompact();
   const suki = useWorkspace((s) => s.suki);
   const agent = useWorkspace(coordinatorAgent);
   const running = useWorkspace(
@@ -460,38 +485,37 @@ function SukiComposer() {
   const send = useWorkspace((s) => s.sendToSuki);
   const interrupt = useWorkspace((s) => s.interruptSuki);
   const setModel = useWorkspace((s) => s.setSukiModel);
+  const setEffort = useWorkspace((s) => s.setSukiEffort);
   const loadModels = useWorkspace((s) => s.loadModels);
   const models = useWorkspace((s) =>
     agent ? s.models[`${agent.harness}:`] : undefined,
   );
   // The open chat's model, as the daemon has it (it keeps a switch).
-  const chatModel = useWorkspace(
-    (s) => s.sukiChats.data?.find((t) => t.id === s.suki.threadId)?.model ?? null,
+  const chat = useWorkspace(
+    (s) => s.sukiChats.data?.find((t) => t.id === s.suki.threadId),
   );
   const runCommand = useWorkspace((s) => s.runCommand);
   const signingIn = useWorkspace((s) => !!s.commandCards.suki);
-  const [text, setText] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const draft = useDraft(SUKI_DRAFT);
-  const clearDraft = useWorkspace((s) => s.clearDraft);
-  const onPaste = usePasteFiles(SUKI_DRAFT);
+  const draftKey = suki.threadId ?? SUKI_DRAFT;
+  const draft = useDraft(draftKey);
+  const { text, setText } = draft;
+  const onPaste = usePasteFiles(draftKey);
   const attached = draft.ids.length + draft.folders.length;
 
-  useEffect(() => inputRef.current?.focus(), [suki.threadId]);
+  useEffect(() => { if (!compact) inputRef.current?.focus(); }, [suki.threadId, compact]);
   useEffect(() => {
     if (agent && agent.harness !== "hermes")
       void loadModels(agent.harness, null);
   }, [agent, loadModels]);
-  useLayoutEffect(() => {
-    const el = inputRef.current;
-    if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${el.scrollHeight}px`;
-  }, [text]);
+  const voice = useDictation(draftKey, inputRef, suki.sending || !!suki.pending, true);
+  useComposerHeight(inputRef, text);
 
   const catalogue = models?.data ?? [];
+  const chatModel = chat?.model ?? null;
   const shownModel = suki.model ?? chatModel;
   const defaultModel = chatModel ?? agent?.model;
+  const efforts = catalogue.find((m) => m.id === (shownModel ?? defaultModel))?.efforts;
   const defaultAllowed = !defaultModel || !isCopilotModel(defaultModel);
   const provider =
     agent?.harness === "pi" ? agent.model?.split("/")[0] : undefined;
@@ -500,20 +524,20 @@ function SukiComposer() {
     !suki.model &&
     !!provider &&
     models?.status === "ready" &&
-    catalogue.length > 0 &&
-    !catalogue.some((m) => m.group === provider);
-  const submit = async () => {
+    !catalogue.some((m) => m.id === agent?.model || m.group === provider);
+  const submitText = async () => {
     const body = text;
-    if ((!body.trim() && attached === 0) || draft.uploading) return;
+    if (voice.active || (!body.trim() && attached === 0) || draft.uploading) return;
     const full = draft.folders.length
       ? [body.trim(), folderLines(draft.folders)].filter(Boolean).join("\n\n")
       : body;
-    setText("");
-    if (await send(full, draft.ids)) clearDraft(SUKI_DRAFT);
-    else setText(body);
+    if (await send(full, draft.ids)) draft.sent();
   };
+  const coach = usePromptCoach(draftKey, draft, inputRef, voice.active || running || suki.sending || !!suki.pending,
+    shownModel ?? "", submitText, true);
+  const submit = () => coach.submit();
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && (!compact || e.metaKey || e.ctrlKey)) {
       e.preventDefault();
       void submit();
     }
@@ -543,10 +567,11 @@ function SukiComposer() {
         </div>
       )}
       <div className="emp-composer emp-suki__composer">
-        <div className="emp-composer__card" data-running={running || undefined}>
-          <DraftFiles draft={SUKI_DRAFT} agentId={null} />
+        <div className="emp-composer__card" onKeyDownCapture={voice.onKeyDownCapture} data-running={running || undefined}>
+          {voice.status}
+          {coach.panel}
+          <DraftFiles draft={draftKey} agentId={null} />
           <div className="emp-composer__row">
-            <AttachButton draft={SUKI_DRAFT} disabled={suki.sending} />
             <textarea
               ref={inputRef}
               className="emp-composer__input"
@@ -554,69 +579,85 @@ function SukiComposer() {
               rows={1}
               aria-label="Message Suki"
               placeholder={
-                running
+                suki.pending ? "Starting Suki…" : running
                   ? "Add to what Suki is doing…"
                   : suki.threadId
                     ? "Reply to Suki"
                     : "Ask Suki…"
               }
-              value={text}
+              disabled={suki.sending}
+              value={suki.pending ? "" : text}
+              readOnly={voice.active}
               onChange={(e) => setText(e.target.value)}
+              {...coach.events}
               onKeyDown={onKeyDown}
               onPaste={onPaste}
             />
             <div className="emp-composer__controls">
-              {agent && catalogue.length > 0 && (
-                <Picker
-                  label={
-                    shownModel && !isCopilotModel(shownModel)
-                      ? (catalogue.find((m) => m.id === shownModel)?.label ?? shownModel)
-                      : defaultAllowed ? "Suki's model" : "Pick a model"
-                  }
-                  title={suki.threadId ? "Model for this conversation, from your next message on" : "Model for this conversation"}
-                  value={suki.model ?? ""}
-                  onChange={(id) => setModel(id || null)}
-                  options={[
-                    ...(defaultAllowed ? [{
-                      id: "",
-                      label: suki.threadId ? "Keep this chat's model" : "Suki's model",
-                      detail: <span className="emp-mono">{defaultModel}</span>,
-                    }] : []),
-                    ...catalogue.map((m) => ({
-                      id: m.id,
-                      label: m.label,
-                      group: m.group ?? undefined,
-                    })),
-                  ]}
+              <AttachButton draft={draftKey} disabled={suki.sending} />
+              <div className="emp-composer__choices">
+                {agent && catalogue.length > 0 && (
+                  <Picker
+                    label={
+                      shownModel && !isCopilotModel(shownModel)
+                        ? (catalogue.find((m) => m.id === shownModel)?.label ?? shownModel)
+                        : defaultAllowed ? "Suki's model" : "Pick a model"
+                    }
+                    title={suki.threadId ? "Model for this conversation, from your next message on" : "Model for this conversation"}
+                    value={suki.model ?? ""}
+                    onChange={(id) => setModel(id || null)}
+                    options={[
+                      ...(defaultAllowed ? [{
+                        id: "",
+                        label: suki.threadId ? "Keep this chat's model" : "Suki's model",
+                        detail: <span className="emp-mono">{defaultModel}</span>,
+                      }] : []),
+                      ...catalogue.map((m) => ({
+                        id: m.id,
+                        label: m.label,
+                        group: m.group ?? undefined,
+                      })),
+                    ]}
+                  />
+                )}
+                <EffortPicker
+                  levels={efforts}
+                  value={suki.effort ?? (suki.model && suki.model !== defaultModel ? null : chat ? chat.effort : agent?.effort)}
+                  onChange={setEffort}
                 />
-              )}
-              {running && !text.trim() && attached === 0 ? (
-                <button
-                  type="button"
-                  className="emp-send"
-                  data-stop
-                  aria-label="Stop"
-                  title="Stop"
-                  onClick={() => void interrupt()}
-                >
-                  <IconStop />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="emp-send"
-                  aria-label="Send"
-                  title="Send"
-                  disabled={
-                    (!text.trim() && attached === 0) ||
-                    draft.uploading ||
-                    suki.sending
-                  }
-                  onClick={() => void submit()}
-                >
-                  <IconSend />
-                </button>
-              )}
+              </div>
+              <div className="emp-composer__actions">
+                {coach.button}
+                {voice.button}
+                {running && !text.trim() && attached === 0 ? (
+                  <button
+                    type="button"
+                    className="emp-send"
+                    data-stop
+                    aria-label="Stop"
+                    title="Stop"
+                    onClick={() => void interrupt()}
+                  >
+                    <IconStop />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="emp-send"
+                    aria-label="Send"
+                    title="Send"
+                    disabled={
+                      voice.active ||
+                      (!text.trim() && attached === 0) ||
+                      draft.uploading ||
+                      suki.sending
+                    }
+                    onClick={() => void submit()}
+                  >
+                    <IconSend />
+                  </button>
+                )}
+              </div>
             </div>
           </div>
         </div>

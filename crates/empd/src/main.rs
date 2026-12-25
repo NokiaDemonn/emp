@@ -7,14 +7,20 @@
 //! ```
 
 mod attachments;
+mod coach;
 mod commands;
+mod code;
+mod comparison;
+mod jobs;
 mod cron;
 mod doctor;
 mod drivers;
 mod importing;
 mod live;
 mod mcp;
+mod memory;
 mod models;
+mod open_file;
 mod phone;
 mod rpc;
 mod schedules;
@@ -23,6 +29,7 @@ mod elsewhere;
 mod locate;
 mod servers;
 mod state;
+mod work;
 mod terminals;
 
 use std::path::PathBuf;
@@ -59,6 +66,22 @@ enum Command {
     Import { sources: Vec<String> },
     /// Print the doctor report as JSON and exit.
     Doctor,
+    /// Review JSON on stdin without opening the store or interrupting a running daemon.
+    ReviewPrompt,
+    /// Validate a local document or a relative website resource for the Mac viewer.
+    PreviewFile {
+        #[arg(long)]
+        asset: Option<String>,
+        #[arg(long)]
+        contents: bool,
+        path: String,
+    },
+    /// Open a local document from EMP.app, or select it in Finder.
+    OpenFile {
+        #[arg(long)]
+        reveal: bool,
+        path: String,
+    },
 }
 
 #[tokio::main]
@@ -71,11 +94,12 @@ async fn main() -> Result<()> {
         .init();
 
     let cli = Cli::parse();
-    let data_dir = cli.data_dir.unwrap_or_else(emp_core::paths::data_dir);
-    let state = state::State::open(data_dir)?;
+    // File actions use the bundled empd, even if an older login item is still
+    // serving live chats. They don't need a database, token or service restart.
+    let state = || state::State::open(cli.data_dir.unwrap_or_else(emp_core::paths::data_dir));
 
     match cli.command.unwrap_or(Command::Serve { ws_port: 0, no_initial_import: false, web_dir: None }) {
-        Command::Serve { ws_port, no_initial_import, web_dir } => match server::serve(state, ws_port, !no_initial_import, phone::resolve_web_dir(web_dir)).await {
+        Command::Serve { ws_port, no_initial_import, web_dir } => match server::serve(state()?, ws_port, !no_initial_import, phone::resolve_web_dir(web_dir)).await {
             Err(e) if e.downcast_ref::<server::AlreadyRunning>().is_some() => {
                 tracing::info!("{e}; nothing to do");
                 Ok(())
@@ -84,14 +108,36 @@ async fn main() -> Result<()> {
         },
         Command::Import { sources } => {
             let kinds = parse_sources(&sources)?;
+            let state = state()?;
             let report = importing::run(&state, &kinds).await?;
             println!("{}", serde_json::to_string_pretty(&report)?);
             Ok(())
         }
+        Command::ReviewPrompt => {
+            use std::io::Read;
+            let params = serde_json::from_reader(std::io::stdin().take(64 * 1024))?;
+            println!("{}", serde_json::to_string(&coach::review(params).await?)?);
+            Ok(())
+        }
         Command::Doctor => {
+            let state = state()?;
             println!("{}", serde_json::to_string_pretty(&doctor::report(&state).await?)?);
             Ok(())
         }
+        Command::PreviewFile { path, asset, contents } => {
+            let file = open_file::preview(&path, asset.as_deref())?;
+            if contents {
+                use std::io::Read;
+                let doc = std::fs::File::open(file)?;
+                let limit = 32 * 1024 * 1024;
+                anyhow::ensure!(doc.metadata()?.len() <= limit, "Resource too large.");
+                std::io::copy(&mut doc.take(limit), &mut std::io::stdout().lock())?;
+            } else {
+                println!("{}", serde_json::to_string(&file)?);
+            }
+            Ok(())
+        }
+        Command::OpenFile { path, reveal } => open_file::open(&path, reveal),
     }
 }
 

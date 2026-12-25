@@ -73,7 +73,7 @@ fn bundled_empd() -> Option<PathBuf> {
 
 /// The login shell's PATH, so empd (and the agent CLIs it runs, e.g. pi's `env node`) find the
 /// same tools as a terminal. launchd would otherwise give `/usr/bin:/bin:/usr/sbin:/sbin`.
-fn login_path() -> String {
+pub(crate) fn login_path() -> String {
     let fallback = format!(
         "{h}/.local/bin:/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
         h = home().display()
