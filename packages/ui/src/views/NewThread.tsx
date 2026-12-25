@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { CommandCard } from "../components/ChatCards";
 import { ErrorState, HarnessBadge } from "../components/common";
-import { EmpWordmark } from "../components/EmpWordmark";
 import {
   AttachButton,
   useComposerHeight,
@@ -192,7 +191,7 @@ export function NewThread() {
       <DropHint dropping={drop.dropping} />
       <div className="emp-new__hero">
         <h1 className="emp-wordmark" aria-label="EMP">
-          <EmpWordmark decorative />
+          EMP
         </h1>
         <p className="emp-new__tagline">
           {noAgents ? "Import your chats or create an agent to start your first thread." : agent?.role || "Choose an agent and send a message to start a thread."}

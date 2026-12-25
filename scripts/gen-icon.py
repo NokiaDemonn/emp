@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""EMP app icon: a system-font wordmark in EMP red on a white macOS-grid squircle.
+"""EMP app icon: the ARCHES wordmark in EMP red on a white macOS-grid squircle.
 
 Usage: python3 -I scripts/gen-icon.py [out.png]   (default design/icon/emp-icon.png, 1024x1024)
 Then:  npx -w @emp/desktop tauri icon design/icon/emp-icon.png -o apps/desktop/src-tauri/icons
        python3 -I scripts/gen-icon.py --web   (full-bleed phone/home-screen icons in apps/desktop/public;
                                                iOS and Android round the corners themselves)
-Font: EMP_ICON_FONT, defaulting to macOS Helvetica.
+Font:  ~/Library/Fonts/ARCHES REGULAR.ttf (licensed by the owner).
 """
 
 import os
@@ -17,7 +17,7 @@ SIZE = 1024
 BODY = 824  # Apple's icon grid: 824px body centred on a 1024 canvas
 RADIUS = 185
 RED = (232, 23, 63, 255)  # tokens.json color.accent #e8173f
-FONT = os.environ.get("EMP_ICON_FONT", "/System/Library/Fonts/Helvetica.ttc")
+FONT = os.path.expanduser("~/Library/Fonts/ARCHES REGULAR.ttf")
 
 def wordmark(img, width_ratio):
     draw = ImageDraw.Draw(img)

@@ -1,5 +1,4 @@
 export { EmpWorkspace, type EmpWorkspaceProps } from "./EmpWorkspace";
-export { EmpWordmark } from "./components/EmpWordmark";
 export type {
   DictationSession,
   DictationUpdate,

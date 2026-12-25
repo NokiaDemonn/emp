@@ -18,13 +18,9 @@
 
 .pair__mark {
   color: #e8173f;
-}
-
-.pair__mark svg {
-  display: block;
-  height: clamp(52px, min(22vw, 18dvh), 96px);
-  width: auto;
-  max-width: 100%;
+  font-family: "EMP Display", -apple-system, system-ui, sans-serif;
+  font-size: clamp(52px, min(22vw, 18dvh), 96px);
+  line-height: 0.9;
 }
 
 .pair__title {
@@ -105,7 +101,7 @@
 
 @media (max-height: 460px) {
   .pair { gap: 10px; padding-block: calc(env(safe-area-inset-top) + 16px) calc(env(safe-area-inset-bottom) + 16px); }
-  .pair__mark svg { height: 42px; }
+  .pair__mark { font-size: 42px; }
   .pair__title { margin-top: 0; }
 }
 

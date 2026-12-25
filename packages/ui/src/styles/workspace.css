@@ -663,12 +663,11 @@
 
 .emp-root .emp-brand {
   color: var(--emp-color-accent);
-}
-
-.emp-root .emp-brand svg {
-  display: block;
-  height: var(--emp-type-size-xl);
-  width: auto;
+  font-family: var(--emp-type-family-display);
+  font-size: var(--emp-type-size-xl);
+  font-weight: var(--emp-type-weight-regular);
+  letter-spacing: var(--emp-type-tracking-wide);
+  line-height: 1;
 }
 
 /* Underline tabs (sidebar Threads / Saved / Agents). */
@@ -1823,15 +1822,13 @@
 
 .emp-root .emp-wordmark {
   color: var(--emp-color-accent);
+  font-family: var(--emp-type-family-display);
   /* Leave room for the tagline and buttons when the draft grows. */
-  width: min(100%, calc(min(var(--emp-type-size-display), 36cqi, max(var(--emp-spacing-7), 100cqb - var(--emp-spacing-7) * 2)) * 2917 / 999));
+  font-size: min(var(--emp-type-size-display), 36cqi, max(var(--emp-spacing-7), 100cqb - var(--emp-spacing-7) * 2));
+  font-weight: var(--emp-type-weight-regular);
+  letter-spacing: 0;
+  line-height: 0.85;
   user-select: none;
-}
-
-.emp-root .emp-wordmark svg {
-  display: block;
-  width: 100%;
-  height: auto;
 }
 
 .emp-root .emp-new__tagline {

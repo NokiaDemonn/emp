@@ -1,6 +1,5 @@
 // Pairing screen for EMP served to a phone: redeem a code (from the QR link's `#pair=` or typed)
 // for this device's own token, kept in localStorage. Host-side, so browser APIs are fine here.
-import { EmpWordmark } from "@emp/ui";
 import { useEffect, useRef, useState } from "react";
 import "./pair.css";
 
@@ -74,7 +73,7 @@ export function PairScreen({ notice, onPaired }: { notice: string | null; onPair
 
   return (
     <main className="pair">
-      <div className="pair__mark"><EmpWordmark /></div>
+      <div className="pair__mark">EMP</div>
       <h1 className="pair__title">Pair this device</h1>
       <p className="pair__text">
         On your Mac, open EMP → Settings → Phone and press <b>Pair a phone</b>. Scan the QR code, or type the code here.

@@ -2,4 +2,6 @@ EMP
 Copyright 2026 NokiaDemonn
 
 JetBrains Mono is distributed under the SIL Open Font License 1.1.
+ARCHES Regular (packages/ui/fonts/Arches-Regular.woff) is a commercial font
+licensed from 177Studio.com and is not relicensed under Apache License 2.0.
 See packages/ui/FONTS-LICENSE.txt and packages/ui/fonts/OFL.txt.

@@ -15,7 +15,7 @@ EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. 
   - ink: `#1f2328` at 94 / 74 / 54 / 36 %
   - hairlines: `#d0d7de`
 - **Accent:** one Nous blue `#0053fd`. Use it for the section labels, the active tab underline, links and focus, and for the primary button.
-- **Type:** the system font (SF Pro on macOS); JetBrains Mono for code; outlined SVG artwork (`EmpWordmark.tsx`) for the `EMP` wordmark in the sidebar brand and empty screen.
+- **Type:** the system font (SF Pro on macOS); JetBrains Mono for code; **ARCHES Regular** (the owner's font, 177Studio) for the `EMP` wordmark: the sidebar brand and the big empty-screen mark, set at regular weight (no faux bold).
 
 ## Layout
 
@@ -82,4 +82,4 @@ EMP looks like the Hermes Agent desktop app: a flat, light, quiet work surface. 
 
 - Hermes Agent desktop, `~/.hermes/hermes-agent/apps/desktop`: its `DESIGN.md`, `src/styles.css`, and theme presets ("nous" = GitHub Light Default).
 - `design/tokens.json` v2: the EMP mapping.
-- `packages/ui/FONTS-LICENSE.txt`: JetBrains Mono is OFL. No commercial font files are bundled; the EMP wordmark is outlined SVG artwork.
+- `packages/ui/FONTS-LICENSE.txt`: JetBrains Mono is OFL. **ARCHES is a commercial font; the owner bought a licence from 177Studio.**

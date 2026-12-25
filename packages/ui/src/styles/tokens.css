@@ -38,7 +38,7 @@
   --emp-harness-shell: #8c959f;
   --emp-type-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
   --emp-type-family-mono: 'EMP Mono', 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
-  --emp-type-family-display: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', system-ui, sans-serif;
+  --emp-type-family-display: 'EMP Display', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --emp-type-size-label: 10.24px;
   --emp-type-size-xs: 11px;
   --emp-type-size-sm: 12px;

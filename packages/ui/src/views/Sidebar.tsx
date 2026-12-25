@@ -3,7 +3,6 @@
 import { Fragment, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { LiveThread, Thread } from "@emp/protocol";
 import { ErrorState, HarnessBadge } from "../components/common";
-import { EmpWordmark } from "../components/EmpWordmark";
 import { PhoneSheet, useCompact } from "../components/PhoneSheet";
 import { IconChevron, IconClose, IconFilter, IconFolderPlus, IconLayout, IconSearch, IconSettings } from "../components/icons";
 import { threadTitle } from "../store/threadTitles";
@@ -41,7 +40,7 @@ export function Sidebar({ idPrefix }: { idPrefix: string }) {
       <ResizeHandle />
       <div className="emp-sb-head">
         <span className="emp-brand" data-orion-ui="title">
-          <EmpWordmark />
+          EMP
         </span>
         {!compact && !windowControls && <WorkspaceMenu />}
         {compact && <>

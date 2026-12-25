@@ -306,7 +306,7 @@
 .emp-root[data-compact] .emp-collapsible__toggle { min-height: var(--emp-spacing-6); }
 .emp-root[data-compact] .emp-jump { min-height: calc(var(--emp-spacing-6) + var(--emp-spacing-1)); font-size: var(--emp-type-size-md); }
 .emp-root[data-compact] .emp-new__hero { padding: var(--emp-spacing-4); gap: var(--emp-spacing-4); }
-.emp-root[data-compact] .emp-wordmark { width: min(100%, calc(min(21cqi, calc(var(--emp-type-size-display) * .65)) * 2917 / 999)); }
+.emp-root[data-compact] .emp-wordmark { font-size: min(21cqi, calc(var(--emp-type-size-display) * .65)); }
 .emp-root[data-compact] .emp-new__tagline { color: var(--emp-color-secondary); font-size: var(--emp-type-size-lg); text-align: center; text-wrap: balance; }
 .emp-root[data-compact] .emp-new__actions .emp-button { font-size: var(--emp-type-size-body); height: var(--emp-touch); }
 .emp-root[data-compact] .emp-suki { inset: 0; z-index: 46; width: 100%; border-left: 0; }
@@ -435,7 +435,7 @@
 /* Low remaining height after opening the keyboard or rotating the phone. */
 .emp-root[data-compact][data-short] .emp-phonebar, .emp-root[data-compact][data-short] .emp-suki__head { height: var(--emp-touch); }
 .emp-root[data-compact][data-short] .emp-new__hero { padding: var(--emp-spacing-2); gap: var(--emp-spacing-2); }
-.emp-root[data-compact][data-short] .emp-wordmark { width: min(100%, calc(var(--emp-spacing-7) * 2917 / 999)); }
+.emp-root[data-compact][data-short] .emp-wordmark { font-size: var(--emp-spacing-7); }
 .emp-root[data-compact][data-short] .emp-new:has(.emp-composer__input:focus) .emp-new__hero { display: none; }
 .emp-root[data-compact][data-short] .emp-new { justify-content: flex-end; }
 .emp-root[data-compact][data-short] .emp-new .emp-composer { max-height: 100%; }
