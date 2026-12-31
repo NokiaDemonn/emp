@@ -31,7 +31,7 @@ export function usePromptCoach(
   const host = useHost();
   const store = useWorkspaceStore();
   const covered = useWorkspace((s) => !!s.settingsPage || s.layoutEditing || s.drawerOpen || (!suki && s.suki.open));
-  const mode = useWorkspace((s) => s.settings.coachMode);
+  const mode = useWorkspace((s) => host.remoteName ? "off" : s.settings.coachMode);
   const web = useWorkspace((s) => s.settings.coachWeb);
   const [composing, setComposing] = useState(false);
   const [why, setWhy] = useState(false);

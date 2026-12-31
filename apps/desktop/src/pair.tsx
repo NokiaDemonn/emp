@@ -105,3 +105,45 @@ export function PairScreen({ notice, onPaired }: { notice: string | null; onPair
     </main>
   );
 }
+
+/** The page served directly by EMP Link has no dependency on a paired Mac. */
+export function PhonePair({ name, pair }: {
+  name: string;
+  pair(code: string, signal: AbortSignal): Promise<void>;
+}) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  useEffect(() => () => pending.current?.abort(), []);
+  const code = value.toUpperCase().replace(/[\s-]/g, "");
+  return <main className="pair">
+    <div className="pair__mark">EMP</div>
+    <h1 className="pair__title">Connect to {name}</h1>
+    <p className="pair__text">Open EMP Link on your Windows PC. Enter the <b>Phone code</b> shown there.</p>
+    <form className="pair__form pair__form--phone" onSubmit={async (event) => {
+      event.preventDefault();
+      if (busy) return;
+      if (!/^[A-Z2-7]{12}$/.test(code)) return setError("Enter all 12 characters of the Phone code.");
+      const controller = new AbortController();
+      pending.current = controller;
+      setBusy(true);
+      setError("");
+      try {
+        await pair(code, controller.signal);
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Couldn’t connect to this PC.");
+      } finally {
+        pending.current = null;
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }}>
+      <input className="pair__input" aria-label="Phone code" value={value} maxLength={18} autoComplete="off"
+        autoCapitalize="characters" autoCorrect="off" spellCheck={false} disabled={busy} placeholder="XXXX-XXXX-XXXX"
+        onChange={(e) => { setValue(e.target.value.toUpperCase()); setError(""); }} />
+      <button className="pair__button" type="submit" disabled={busy || !code}>{busy ? "Connecting…" : "Connect"}</button>
+    </form>
+    {error && <p className="pair__error" role="alert">{error}</p>}
+    <p className="pair__fine">This page connects directly to your PC over Tailscale. Bookmark it to open EMP when your Mac is asleep.</p>
+  </main>;
+}

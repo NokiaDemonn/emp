@@ -1,0 +1,133 @@
+.emp-root .emp-device-name {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-1);
+  margin-left: auto;
+  min-width: 0;
+  padding: var(--emp-spacing-1) var(--emp-spacing-2);
+  font-size: var(--emp-type-size-sm);
+  color: var(--emp-color-secondary);
+}
+
+.emp-root .emp-linked-devices {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--emp-spacing-2) var(--emp-spacing-4);
+}
+
+.emp-root .emp-linked-devices .emp-label {
+  padding-inline: var(--emp-spacing-2);
+  margin: var(--emp-spacing-4) 0 var(--emp-spacing-2);
+  min-height: var(--emp-spacing-5);
+}
+
+.emp-root .emp-device-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  width: 100%;
+  padding: var(--emp-spacing-2);
+  gap: var(--emp-spacing-2);
+  text-align: left;
+  border-radius: var(--emp-radius-medium);
+  color: var(--emp-color-secondary);
+}
+
+.emp-root .emp-device-row:hover:not(:disabled),
+.emp-root .emp-device-name:hover { background: var(--emp-color-hover); }
+.emp-root .emp-device-row[aria-current="true"],
+.emp-root .emp-device-row[aria-expanded="true"] { background: var(--emp-color-selected); }
+.emp-root .emp-device-row strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--emp-type-size-md);
+  font-weight: var(--emp-type-weight-medium);
+  color: var(--emp-color-text);
+}
+
+.emp-root .emp-device-row small,
+.emp-root .emp-device-current { font-size: var(--emp-type-size-xs); color: var(--emp-color-secondary); }
+.emp-root .emp-device-action { color: var(--emp-color-accent); font-size: var(--emp-type-size-sm); }
+.emp-root .emp-device-dot {
+  display: inline-block;
+  flex: none;
+  height: calc(var(--emp-spacing-1) * 1.5);
+  width: calc(var(--emp-spacing-1) * 1.5);
+  margin-right: var(--emp-spacing-1);
+  background: var(--emp-color-faint);
+  border-radius: var(--emp-radius-full);
+  vertical-align: middle;
+}
+.emp-root .emp-device-dot[data-online] { background: var(--emp-color-done); }
+
+.emp-root .emp-linked-devices p,
+.emp-root .emp-device-pair,
+.emp-root .emp-device-actions {
+  font-size: var(--emp-type-size-sm);
+  line-height: var(--emp-type-line-height);
+  color: var(--emp-color-secondary);
+  margin: var(--emp-spacing-2);
+}
+
+.emp-root .emp-device-pair {
+  display: grid;
+  gap: var(--emp-spacing-3);
+  padding-block: var(--emp-spacing-1) var(--emp-spacing-2);
+}
+.emp-root .emp-device-pair p { margin: 0; }
+.emp-root .emp-device-pair label { font-weight: var(--emp-type-weight-medium); }
+.emp-root .emp-device-pair .emp-input {
+  width: 100%;
+  margin-top: var(--emp-spacing-1);
+  letter-spacing: var(--emp-type-tracking-wide);
+}
+.emp-root .emp-device-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--emp-spacing-3);
+  padding-left: var(--emp-spacing-5);
+}
+.emp-root .emp-device-actions button:last-child { color: var(--emp-color-secondary); }
+.emp-root .emp-device-confirm button { margin-left: var(--emp-spacing-2); }
+.emp-root .emp-linked-devices [role="alert"] { color: var(--emp-color-error); }
+.emp-root .emp-linked-devices .emp-device-help {
+  margin-top: var(--emp-spacing-4);
+  padding-top: var(--emp-spacing-3);
+  border-top: 1px solid var(--emp-color-line);
+}
+.emp-root .emp-tabs--sidebar:has(:nth-child(4)) .emp-tab {
+  min-width: 0;
+  padding-inline: 0;
+  letter-spacing: 0;
+}
+
+.emp-root .emp-linked-devices a.emp-device-row {
+  text-decoration: none;
+}
+
+.emp-root[data-compact] .emp-linked-devices {
+  overscroll-behavior: contain;
+  padding-bottom: calc(var(--emp-spacing-5) + env(safe-area-inset-bottom));
+  flex: 1;
+}
+.emp-root[data-compact] .emp-device-row {
+  min-height: var(--emp-touch);
+  padding-block: var(--emp-spacing-3);
+}
+.emp-root[data-compact] .emp-device-actions button,
+.emp-root[data-compact] .emp-device-pair .emp-input,
+.emp-root[data-compact] .emp-device-pair .emp-button {
+  min-height: var(--emp-touch);
+}
+.emp-root[data-compact] .emp-device-pair .emp-input {
+  font-size: var(--emp-spacing-4);
+}
+.emp-root[data-compact] .emp-phone-computer {
+  display: block;
+  color: var(--emp-color-accent);
+  font-size: var(--emp-type-size-xs);
+  font-weight: var(--emp-type-weight-medium);
+  text-align: left;
+}

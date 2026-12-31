@@ -63,6 +63,7 @@ const icons = {
 /** The rail drawer and the phone's Tools sheet share the user's order and visibility. */
 export function WorkspaceNav({ dismiss }: { dismiss(): void }) {
   const nav = useWorkspace((s) => s.settings.nav);
+  const { remoteName } = useHost();
   const active = useWorkspace((s) => s.activeTab);
   const settings = useWorkspace((s) => s.settingsPage !== null);
   const show = useWorkspace((s) => s.showSection);
@@ -75,6 +76,7 @@ export function WorkspaceNav({ dismiss }: { dismiss(): void }) {
     <div className="emp-nav">
       {nav.map(({ id, visible }) => {
         if (!visible || isSidebarNav(id)) return null;
+        if (remoteName && id !== "settings" && id !== "projects") return null;
         const Icon = icons[id];
         const section: Section = id === "sources" ? "import" : id;
         const current = section === "settings" ? settings : active === `page:${section}`;

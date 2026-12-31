@@ -12,6 +12,7 @@ A local workspace for coding agents and terminals on macOS. Organize projects an
 - **Live preview beside chat:** Open local dev servers, web pages, PDFs, or images beside the conversation with desktop/phone viewport fitting and macOS snapshot capture.
 - **Mac dictation & opt-in prompt coach:** On-device macOS speech recognition that stays active across app switches, plus optional prompt review (see [design/prompt-coach.md](design/prompt-coach.md)).
 - **Phone access:** Responsive mobile layout and Tailscale-only pairing served directly by `empd`.
+- **[Devices and EMP Link](apps/device-link/README.md)** let you switch between Mac and Windows chats over Tailscale. Pair a phone directly with the PC to reach its chats while the Mac is asleep.
 
 ## Development
 
@@ -32,6 +33,10 @@ EMP_DATA_DIR=/tmp/emp-dev cargo run -p empd -- serve
 
 Use an isolated data directory when experimenting. Running a daemon enables its local session importers; it does not require sending prompts to an agent.
 
+### Optional Windows companion
+
+Build [EMP Link](apps/device-link/README.md#build-and-test) with Go 1.24 or newer. The [Windows preview](https://github.com/NokiaDemonn/emp/tree/windows-port) supports browsing indexed chats. Starting agent turns requires a Windows build with agent support.
+
 ## Checks
 
 ```sh
@@ -49,6 +54,7 @@ cargo clippy --workspace --all-targets
 - `packages/client`: transport-independent client and mock server.
 - `packages/ui`: React workspace.
 - `apps/desktop`: Tauri desktop host and browser development host.
+- `apps/device-link` pairs Windows EMP with Mac and phone clients.
 
 ## License
 

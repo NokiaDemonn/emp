@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import type { EmpHost } from "./host";
+import type { EmpHost, DeviceSwitcher } from "./host";
 import { WorkspaceProvider, useHost, useWorkspace } from "./store/context";
 import { settingsAttrs, settingsStyle, visible } from "./store/settings";
 import { createWorkspaceStore, type WorkspaceClient } from "./store/workspace";
@@ -22,7 +22,7 @@ import { SukiPanel } from "./views/SukiPanel";
 import { Terminals } from "./views/Terminals";
 import { ThreadView } from "./views/ThreadView";
 import { WindowRail, dragWindow } from "./views/WindowRail";
-import { CompactRoot } from "./components/PhoneSheet";
+import { CompactRoot, useCompact } from "./components/PhoneSheet";
 import { SukiOrbProvider } from "./components/SukiOrb";
 import "./styles/fonts.css";
 import "./styles/tokens.css";
@@ -38,6 +38,8 @@ export interface EmpWorkspaceProps {
   client: WorkspaceClient;
   host: EmpHost;
   className?: string;
+  devices?: DeviceSwitcher;
+  inactive?: boolean;
 }
 
 /** Keep only `--emp-*` overrides; hosts must not restyle anything else through the theme. */
@@ -51,12 +53,26 @@ function themeStyle(vars: Record<string, string>): Record<string, string> {
  * The whole EMP UI. Fills its container (the host sizes it), keeps all state in a
  * per-instance store, and releases every subscription on unmount.
  */
-export function EmpWorkspace({ client, host, className }: EmpWorkspaceProps) {
+export function EmpWorkspace({ client, host, className, devices, inactive }: EmpWorkspaceProps) {
   const [store] = useState(() => createWorkspaceStore(client, host));
   const [theme, setTheme] = useState(() => themeStyle(host.theme.get()));
   const idPrefix = useId();
 
   useEffect(() => store.getState().start(), [store]);
+  const initialPC = useRef(!host.remoteName && devices?.phone?.suggested);
+  useEffect(() => {
+    if (initialPC.current) {
+      store.getState().setSidebarTab("devices");
+      store.getState().setDrawerOpen(true);
+      initialPC.current = false;
+    }
+  }, [store]);
+  useEffect(() => {
+    if (inactive) {
+      store.getState().setDrawerOpen(false);
+      if (store.getState().sidebarTab === "devices") store.getState().setSidebarTab("threads");
+    }
+  }, [inactive, store]);
 
   useEffect(() => {
     setTheme(themeStyle(host.theme.get()));
@@ -129,15 +145,17 @@ export function EmpWorkspace({ client, host, className }: EmpWorkspaceProps) {
     }
   };
 
+  if (inactive) return null;
   return (
     <WorkspaceProvider store={store} host={host} client={client}>
-      <Root className={className} hostKind={host.kind} theme={theme} idPrefix={idPrefix} onKeyDown={onKeyDown} />
+      <Root devices={devices} className={className} hostKind={host.kind} theme={theme} idPrefix={idPrefix} onKeyDown={onKeyDown} />
     </WorkspaceProvider>
   );
 }
 
 /** The root element: host theme first, then the user's own colour and layout on top. */
 function Root(props: {
+  devices?: DeviceSwitcher;
   className?: string;
   hostKind: string;
   theme: Record<string, string>;
@@ -176,8 +194,8 @@ function Root(props: {
 
   const workspace = (
     <CompactRoot.Provider value={compact ? rootRef.current : null}>
-      {measured !== null && <Sidebar idPrefix={props.idPrefix} />}
-      {measured !== null && <Main inert={(compact && drawer) || settingsOpen} />}
+      {measured !== null && <Sidebar idPrefix={props.idPrefix} devices={props.devices} />}
+      {measured !== null && <Main computer={props.devices?.phone?.mac ?? undefined} inert={(compact && drawer) || settingsOpen} />}
       {visible(settings, "statusBar") && !compact && <StatusBar />}
       {compact && drawer && <button type="button" className="emp-drawer-scrim" aria-label="Close menu" onClick={() => setDrawer(false)} />}
       {editing && !compact && <LayoutEditor />}
@@ -213,17 +231,34 @@ function Root(props: {
   );
 }
 
-function Main({ inert }: { inert: boolean }) {
+function Main({ inert, computer }: { inert: boolean; computer?: string }) {
   const active = useWorkspace((s) => s.activeTab);
   const pending = useWorkspace((s) => s.activeTab === "new" && !!s.starting);
   const welcome = useWorkspace((s) => s.welcome);
   const sukiOpen = useWorkspace((s) => s.suki.open);
   const connection = useWorkspace((s) => s.connection);
   const reconnect = useWorkspace((s) => s.reconnect);
+  const { remoteName } = useHost();
+  const setTab = useWorkspace((s) => s.setSidebarTab);
+  const setDrawer = useWorkspace((s) => s.setDrawerOpen);
+  const compact = useCompact();
+  if (remoteName && connection.state !== "ready") {
+    return <main className="emp-main" inert={inert}>
+      <div className="emp-banner" role="status">
+        <span>{connection.state === "error"
+          ? `Disconnected from ${remoteName}. Open Devices to disconnect and pair again.`
+          : `Reconnecting to ${remoteName}… Check that EMP Link is open on the PC.`}</span>
+        <button type="button" className="emp-button" onClick={() => {
+          setTab("devices");
+          if (compact) setDrawer(true);
+        }}>Devices</button>
+      </div>
+    </main>;
+  }
 
   return (
     <main className="emp-main" inert={inert}>
-      <TabBar />
+      <TabBar computer={remoteName ?? computer} />
       <PreviewSplit>
         {connection.state === "error" && (
           <div className="emp-banner" role="alert">

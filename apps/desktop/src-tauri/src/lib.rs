@@ -1,5 +1,7 @@
 mod daemon;
 #[cfg(target_os = "macos")]
+mod devices;
+#[cfg(target_os = "macos")]
 mod links;
 #[cfg(target_os = "macos")]
 mod preview;
@@ -95,6 +97,7 @@ pub fn run() {
     let builder = builder
         .invoke_handler(tauri::generate_handler![
             emp_connect,
+            devices::emp_computers,
             review_prompt,
             export_file,
             links::open_file,

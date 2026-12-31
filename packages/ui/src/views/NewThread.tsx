@@ -23,12 +23,13 @@ import { folderLines } from "../lib/attach";
 import { newScheduleDraft } from "../lib/schedule";
 import { shortPath } from "../lib/format";
 import { isCopilotModel } from "../lib/models";
-import { useWorkspace } from "../store/context";
+import { useHost, useWorkspace } from "../store/context";
 import { NEW_DRAFT, agentDraft, isThreadAgent, newThreadAgent, newThreadProject } from "../store/workspace";
 
 /** The New thread tab, Hermes-style: a wordmark and one composer that picks the agent and folder. */
 export function NewThread() {
   const compact = useCompact();
+  const { remoteName } = useHost();
   const agents = useWorkspace((s) => s.agents);
   const pickedProject = useWorkspace(newThreadProject);
   const state = useWorkspace((s) => s.newThread);
@@ -93,7 +94,7 @@ export function NewThread() {
   const dir = draft.workdir ?? cwd ?? pickedProject?.rootPath ?? agent?.cwd ?? null;
   const droppedProject = draft.workdir ? (projects?.find((p) => p.rootPath === draft.workdir) ?? null) : null;
   const projectFor = draft.workdir ? (droppedProject?.id ?? null) : cwd ? null : (pickedProject?.id ?? null);
-  const memory = useTurnMemory(DRAFT, { projectId: projectFor, threadId: null, agentId }, agent?.name ?? "agent", !!agent);
+  const memory = useTurnMemory(DRAFT, { projectId: projectFor, threadId: null, agentId }, agent?.name ?? "agent", !!agent && !remoteName);
   const editSchedule = useWorkspace((s) => s.editSchedule);
   const setDraftFolder = useWorkspace((s) => s.setDraftFolder);
   /** Picking a folder another way makes a dropped working folder context. */
@@ -194,12 +195,14 @@ export function NewThread() {
           EMP
         </h1>
         <p className="emp-new__tagline">
-          {noAgents ? "Import your chats or create an agent to start your first thread." : agent?.role || "Choose an agent and send a message to start a thread."}
+          {remoteName
+            ? `Choose a chat from ${remoteName}. If any are missing, import them in EMP on the PC.`
+            : noAgents ? "Import your chats or create an agent to start your first thread." : agent?.role || "Choose an agent and send a message to start a thread."}
         </p>
         <div className="emp-new__actions">
           <button type="button" className="emp-button" onClick={() => openSuki(true)}><IconSuki />Ask Suki</button>
-          <button type="button" className="emp-button" onClick={() => showSection("import")}><IconSources />Import chats</button>
-          {noAgents && <button type="button" className="emp-button" onClick={() => { showSection("agents"); editAgent(agentDraft()); }}><IconPlus />New agent</button>}
+          {!remoteName && <button type="button" className="emp-button" onClick={() => showSection("import")}><IconSources />Import chats</button>}
+          {!remoteName && noAgents && <button type="button" className="emp-button" onClick={() => { showSection("agents"); editAgent(agentDraft()); }}><IconPlus />New agent</button>}
         </div>
       </div>
 
@@ -264,7 +267,7 @@ export function NewThread() {
                 <EffortPicker levels={efforts} value={effort ?? (model ? null : agent?.effort)} onChange={setEffort} />
               </div>
               <div className="emp-composer__actions">
-                <button
+                {!remoteName && <button
                   type="button"
                   className="emp-icon-button"
                   aria-label="Schedule it instead"
@@ -282,7 +285,7 @@ export function NewThread() {
                   }
                 >
                   <IconClock />
-                </button>
+                </button>}
                 {coach.button}
                 {voice.button}
                 <button

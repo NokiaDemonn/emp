@@ -1,6 +1,8 @@
 // Threads / Saved / Agents share the sidebar and its quick actions.
 
 import { Fragment, memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { DeviceSwitcher } from "../host";
+import { Devices, DeviceName } from "./Devices";
 import type { LiveThread, Thread } from "@emp/protocol";
 import { ErrorState, HarnessBadge } from "../components/common";
 import { PhoneSheet, useCompact } from "../components/PhoneSheet";
@@ -24,7 +26,10 @@ const SIDEBAR_TABS = [
   { id: "agents", label: "Agents" },
 ] as const;
 
-export function Sidebar({ idPrefix }: { idPrefix: string }) {
+const DEVICE_TABS = [...SIDEBAR_TABS, { id: "devices", label: "Devices" }] as const;
+
+export function Sidebar({ idPrefix, devices }: { idPrefix: string; devices?: DeviceSwitcher }) {
+  const tabs = devices ? DEVICE_TABS : SIDEBAR_TABS;
   const compact = useCompact();
   const drawer = useWorkspace((s) => s.drawerOpen);
   const setDrawer = useWorkspace((s) => s.setDrawerOpen);
@@ -42,6 +47,7 @@ export function Sidebar({ idPrefix }: { idPrefix: string }) {
         <span className="emp-brand" data-orion-ui="title">
           EMP
         </span>
+        {devices && !compact && <DeviceName devices={devices} />}
         {!compact && !windowControls && <WorkspaceMenu />}
         {compact && <>
           <span className="emp-row__spacer" />
@@ -57,14 +63,14 @@ export function Sidebar({ idPrefix }: { idPrefix: string }) {
       <div className="emp-tabs emp-tabs--sidebar" role="tablist" aria-label="Sidebar" onKeyDown={(e) => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
         e.preventDefault();
-        const count = SIDEBAR_TABS.length;
+        const count = tabs.length;
         const step = e.key === "ArrowLeft" ? -1 : 1;
-        const index = SIDEBAR_TABS.findIndex((t) => t.id === tab);
+        const index = tabs.findIndex((t) => t.id === tab);
         const next = e.key === "Home" ? 0 : e.key === "End" ? count - 1 : (index + step + count) % count;
-        setTab(SIDEBAR_TABS[next]!.id);
+        setTab(tabs[next]!.id);
         e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
       }}>
-        {SIDEBAR_TABS.map(({ id, label }) => (
+        {tabs.map(({ id, label }) => (
           <button key={id} type="button" role="tab" className="emp-tab" aria-selected={tab === id}
             tabIndex={tab === id ? 0 : -1} onClick={() => setTab(id)}>
             {label}
@@ -72,7 +78,7 @@ export function Sidebar({ idPrefix }: { idPrefix: string }) {
         ))}
       </div>
 
-      <SidebarNav />
+      {tab === "devices" && devices ? <Devices devices={devices} /> : <SidebarNav />}
       {tab === "threads" && <Spotlight />}
 
       {tab === "threads" && <ThreadsPane idPrefix={idPrefix} />}
@@ -141,6 +147,7 @@ function liveStatus(l: LiveThread | undefined): string | null {
 }
 
 function ThreadsPane({ idPrefix }: { idPrefix: string }) {
+  const { remoteName } = useHost();
   const showSection = useWorkspace((s) => s.showSection);
   const filter = useWorkspace((s) => s.filter);
   const threads = useWorkspace((s) => s.threads);
@@ -410,7 +417,7 @@ function ThreadsPane({ idPrefix }: { idPrefix: string }) {
             <ErrorState message={threads.error ?? "Could not load threads"} onRetry={() => void loadThreads()} />
           )}
           {threads.status === "ready" && threads.items.length === 0 && (
-            <div className="emp-sb-note">{filter.query || filtered ? "No matching threads" : <>No threads yet. <button type="button" className="emp-link" onClick={() => showSection("import")}>Import chats</button></>}</div>
+            <div className="emp-sb-note">{filter.query || filtered ? "No matching threads" : remoteName ? `No threads yet. Import chats in EMP on ${remoteName}.` : <>No threads yet. <button type="button" className="emp-link" onClick={() => showSection("import")}>Import chats</button></>}</div>
           )}
 
           {threads.items.map((t, i) => {
@@ -500,6 +507,7 @@ const ThreadRow = memo(function ThreadRow({ domId, thread, now, selected, active
 });
 
 function AgentsPane() {
+  const { remoteName } = useHost();
   const agents = useWorkspace((s) => s.agents);
   const openNew = useWorkspace((s) => s.setNewThreadOpen);
   const openSuki = useWorkspace((s) => s.setSukiOpen);
@@ -510,7 +518,7 @@ function AgentsPane() {
     <div className="emp-sb-scroll">
       <div className="emp-sb-section">
         <SectionLabel
-          action={
+          action={!remoteName &&
             <button type="button" className="emp-sb-link" onClick={() => showSection("agents")}>
               Manage
             </button>
@@ -521,6 +529,7 @@ function AgentsPane() {
         {agents.status === "loading" && !agents.data && <div className="emp-sb-note">Loading…</div>}
         {agents.data?.map((a) => {
           const chat = CHAT_HARNESSES.includes(a.harness);
+          if (remoteName && !chat && !a.coordinator) return null;
           return (
             <button
               key={a.id}

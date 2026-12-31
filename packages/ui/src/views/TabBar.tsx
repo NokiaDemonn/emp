@@ -22,7 +22,7 @@ export function canTerminal(t: Thread): boolean {
   return !(t.session.profile?.startsWith("orion:") ?? false) && t.harness !== "gemini" && t.harness !== "shell";
 }
 
-export function TabBar() {
+export function TabBar({ computer }: { computer?: string }) {
   const { windowControls } = useHost();
   const compact = useCompact();
   const [sheet, setSheet] = useState<"tabs" | "actions" | null>(null);
@@ -50,9 +50,9 @@ export function TabBar() {
     return (
       <div className="emp-phonebar" data-orion-ui="toolbar">
         <button type="button" className="emp-icon-button" aria-label="Menu" aria-expanded={drawer} onClick={() => setDrawer(true)}><IconMenu /></button>
-        <button type="button" className="emp-phonebar__title" aria-label={`Open tabs, ${title(active)}`} aria-expanded={sheet === "tabs"} onClick={() => setSheet("tabs")}>
+        <button type="button" className="emp-phonebar__title" aria-label={`Open tabs, ${computer ? computer + ", " : ""}${title(active)}`} aria-expanded={sheet === "tabs"} onClick={() => setSheet("tabs")}>
           {status(active) && <span className="emp-tabbar__marker" data-status={status(active)} />}
-          <span className="emp-truncate">{heading}</span><IconChevron open />
+          <span className="emp-truncate">{computer && <small className="emp-phone-computer emp-truncate">{computer}</small>}{heading}</span><IconChevron open />
         </button>
         <button type="button" className="emp-icon-button" aria-label="New thread" onClick={() => openNew(true)}><IconPlus /></button>
         {active.startsWith("t:") ? (
@@ -171,6 +171,7 @@ export function AppActions() {
 }
 
 function ThreadActions({ dismiss }: { dismiss?(): void }) {
+  const { remoteName } = useHost();
   const t = useWorkspace((s) => s.thread.data);
   const live = useWorkspace((s) => liveFor(s, s.selectedThreadId));
   const pinned = useWorkspace((s) => s.spotlight.some((p) => p.threadId === t?.id));
@@ -206,7 +207,7 @@ function ThreadActions({ dismiss }: { dismiss?(): void }) {
         onClick={() => edit({ thread: t, mode: "transfer" })}>
         <IconTransfer />{dismiss && "Continue or request review"}
       </button>
-      {canTerminal(t) &&
+      {!remoteName && canTerminal(t) &&
         (inTerminal ? (
           <button type="button" className="emp-icon-button" aria-label="Return to chat" title="Return to chat" onClick={() => void release()}>
             <IconReturn />{dismiss && "Return to chat"}
@@ -223,9 +224,9 @@ function ThreadActions({ dismiss }: { dismiss?(): void }) {
             <IconExpand />{dismiss && (running ? "Terminal available after this turn" : "Open in terminal")}
           </button>
         ))}
-      <button type="button" className="emp-icon-button" aria-label="Shell" title="Shell in this thread's folder" onClick={() => void openShell()}>
+      {!remoteName && <button type="button" className="emp-icon-button" aria-label="Shell" title="Shell in this thread's folder" onClick={() => void openShell()}>
         <IconTerminal />{dismiss && "Open shell"}
-      </button>
+      </button>}
       <button type="button" className="emp-icon-button" aria-label="Details" title="Details" aria-pressed={details} onClick={toggleDetails}>
         <IconInfo />{dismiss && "Thread details"}
       </button>

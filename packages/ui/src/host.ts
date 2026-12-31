@@ -80,7 +80,33 @@ export interface PreviewHost {
   pickFile?(): Promise<string | null>;
 }
 
+export interface Computer {
+  id: string;
+  name: string;
+  dns: string;
+  online: boolean;
+}
+
+export interface DeviceSwitcher {
+  /** On a phone, a null Mac means the browser loaded EMP directly from Windows. */
+  phone?: {
+    mac: string | null;
+    macs: string[];
+    computer(name: string): Computer | null;
+    suggested?: string;
+    forget(name: string): void;
+  };
+  current: string | null;
+  sessions: (Computer & { status: "ready" | "closed" | "connecting" | "error" })[];
+  list(): Promise<Computer[]>;
+  select(id: string | null): void;
+  connect(peer: Computer, code: string, signal: AbortSignal): Promise<void>;
+  disconnect(id: string): void;
+}
+
 export interface EmpHost {
+  /** Incoming native capabilities stay with the local workspace. */
+  remoteName?: string;
   preview?: PreviewHost;
   /** Desktop can use its bundled one-shot reviewer independently of the running login item. */
   reviewPrompt?(params: PromptReviewParams): Promise<PromptReview>;

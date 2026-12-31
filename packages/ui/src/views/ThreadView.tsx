@@ -49,6 +49,7 @@ function canChat(t: Thread): boolean {
 
 export function ThreadView({ pending }: { pending: boolean }) {
   const compact = useCompact();
+  const { remoteName } = useHost();
   const toggleDetails = useWorkspace((s) => s.toggleDetails);
   const thread = useWorkspace((s) => s.thread);
   const paneTerminalId = useWorkspace((s) => s.paneTerminalId);
@@ -69,13 +70,14 @@ export function ThreadView({ pending }: { pending: boolean }) {
       <MarkdownDirectory value={data?.cwd ?? null}>
         <Transcript pending={pending} />
       </MarkdownDirectory>
-      {data && paneTerminalId && <TerminalPane terminalId={paneTerminalId} />}
+      {!remoteName && data && paneTerminalId && <TerminalPane terminalId={paneTerminalId} />}
       {data && <Composer key={data.id} thread={data} />}
     </section>
   );
 }
 
 function ThreadDetails({ thread: t }: { thread: Thread }) {
+  const { remoteName } = useHost();
   const project = useWorkspace((s) => projectName(s, t.projectId));
   return (
     <div className="emp-details">
@@ -102,7 +104,7 @@ function ThreadDetails({ thread: t }: { thread: Thread }) {
           </Field>
         )}
       </dl>
-      {canTerminal(t) && <ResumeBox />}
+      {!remoteName && canTerminal(t) && <ResumeBox />}
     </div>
   );
 }
@@ -446,7 +448,7 @@ function Composer({ thread }: { thread: Thread }) {
   const running = live?.status === "running";
   const held = live && live.queued.length > 0 && !running && live.status !== "needs-input";
   const canType = canChat(thread) && live?.owner !== "terminal";
-  const memory = useTurnMemory(thread.id, { projectId: thread.projectId, threadId: thread.id, agentId: thread.agentId }, thread.harness, canType);
+  const memory = useTurnMemory(thread.id, { projectId: thread.projectId, threadId: thread.id, agentId: thread.agentId }, thread.harness, canType && !host.remoteName);
   const voice = useDictation(thread.id, inputRef, composer.sending || !canType);
   useEffect(() => {
     if (!running || !compact) setSendOptions(false);
@@ -515,9 +517,9 @@ function Composer({ thread }: { thread: Thread }) {
         <CommandCard scope={thread.id} />
         <div className="emp-composer__notice">
           <span>This session is open in the terminal.</span>
-          <button type="button" className="emp-link" onClick={() => void release()}>
+          {!host.remoteName && <button type="button" className="emp-link" onClick={() => void release()}>
             Return to chat
-          </button>
+          </button>}
         </div>
       </div>
     );
@@ -550,7 +552,7 @@ function Composer({ thread }: { thread: Thread }) {
       <div className="emp-composer__updates">
         <ElsewhereBar thread={thread} />
         <GoalBar thread={thread} />
-        <ScheduleBar thread={thread} />
+        {!host.remoteName && <ScheduleBar thread={thread} />}
         <CommandCard scope={thread.id} />
         <QuestionCards threadId={thread.id} />
         {live?.status === "failed" && live.error && <div className="emp-alert">{live.error}</div>}
@@ -562,9 +564,9 @@ function Composer({ thread }: { thread: Thread }) {
                 <button type="button" className="emp-link" onClick={() => void submit("prompt", true)}>
                   Send anyway
                 </button>
-                <button type="button" className="emp-link" onClick={() => void takeover(true)}>
+                {!host.remoteName && <button type="button" className="emp-link" onClick={() => void takeover(true)}>
                   Open in terminal anyway
-                </button>
+                </button>}
               </span>
             )}
           </div>
@@ -615,7 +617,7 @@ function Composer({ thread }: { thread: Thread }) {
               <ThreadModelPicker thread={thread} />
             </div>
             <div className="emp-composer__actions">
-              <button
+              {!host.remoteName && <button
                 type="button"
                 className="emp-icon-button"
                 aria-label="Schedule a message in this thread"
@@ -624,7 +626,7 @@ function Composer({ thread }: { thread: Thread }) {
                 onClick={() => editSchedule(newScheduleDraft(null, { threadId: thread.id, prompt: text.trim(), title: "" }))}
               >
                 <IconClock />
-              </button>
+              </button>}
               {coach.button}
               {voice.button}
               {compact && running && (text.trim() || draft.files.length > 0) && (

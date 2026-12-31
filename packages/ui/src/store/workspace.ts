@@ -86,7 +86,7 @@ export type ServerOp = { state: "stopping" | "stuck" } | { state: "error"; error
 /** Open tabs, Hermes-style: the new-thread page, threads (`t:<id>`) and pages (`page:<section>`). */
 export type TabId = "new" | `t:${string}` | `page:${Exclude<Section, "threads">}`;
 
-export type SidebarTab = "threads" | "saved" | "agents";
+export type SidebarTab = "threads" | "saved" | "agents" | "devices";
 export type ThreadEditor = { thread: Thread; mode: "rename" | "save" | "editSaved" | "transfer" | "review"; folder?: string };
 export type LoadStatus = "idle" | "loading" | "ready" | "error";
 
@@ -682,7 +682,7 @@ export function summarizeImport(report: ImportReport): string {
   return parts.join(", ");
 }
 
-export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHost, "prefs" | "notify" | "preview">): WorkspaceStore {
+export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHost, "prefs" | "notify" | "preview" | "remoteName">): WorkspaceStore {
   /** Settings reopens on the page it was closed on. */
   let lastSettingsPage = "appearance/theme";
   /** Newest assistant text per thread, for notification bodies. */
@@ -715,6 +715,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
     host.notify(title, body, () => void getState().openThread(next.threadId));
   };
   // Monotonic request tokens: a response is applied only if it is still the latest of its kind.
+  let openLatest = !!host?.remoteName;
   let threadsSeq = 0;
   let threadSeq = 0;
   let transcriptSeq = 0;
@@ -782,9 +783,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
       void get().loadAgents();
       void get().loadThreads();
       void get().loadLive();
-      void get().loadTerminals();
-      void get().loadServers();
-      void get().loadSchedules();
+      if (!host?.remoteName) {
+        void get().loadTerminals();
+        void get().loadServers();
+        void get().loadSchedules();
+      }
       void get().loadSukiChats();
       if (get().section === "import" || (get().welcome && get().activeTab === "new")) void get().loadDoctor();
       const id = get().selectedThreadId;
@@ -906,7 +909,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
     // Session refreshes also broadcast import events. Keep the user's explicit import
     // report separate so a chat finishing cannot replace it with a background scan.
-    const afterImport = () => refreshAll();
+    const afterImport = () => {
+      refreshAll();
+      const id = get().selectedThreadId;
+      if (host?.remoteName && id) void reloadTranscript(id);
+    };
 
     return {
       ...initialWorkspaceState(client.status),
@@ -921,6 +928,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           if (ready && !wasReady) {
             set({ titleEdits: new Map() });
             refreshAll();
+            if (host?.remoteName) {
+              const { selectedThreadId, suki } = get();
+              if (selectedThreadId) void reloadTranscript(selectedThreadId);
+              if (suki.threadId) void loadSuki(suki.threadId, true);
+            }
             void titles.sync(() => alive && get().connection === connection, (names) => {
               set((s) => ({
                 titleEdits: new Map([...s.titleEdits, ...names]),
@@ -1736,6 +1748,14 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           const page = await titles.list(threadListParams(get().filter, 0));
           if (seq !== threadsSeq) return;
           set({ threads: { items: page.items, total: page.total, status: "ready", error: null, loadingMore: false } });
+          if (openLatest) {
+            openLatest = false;
+            const s = get();
+            const first = page.items[0];
+            if (first && s.activeTab === "new" && !s.filter.query && !hasNewDraft(s) && !s.newThread.open) {
+              void s.openThread(first.id);
+            }
+          }
           for (const id of get().expandedThreads) void loadChildren(id);
         } catch (err) {
           if (seq !== threadsSeq) return;

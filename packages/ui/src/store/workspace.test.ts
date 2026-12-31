@@ -24,9 +24,9 @@ afterEach(() => {
   for (const c of cleanups.splice(0)) c();
 });
 
-async function setup(server = new MockServer({ importStepMs: 0 }), prefs = new Map<string, unknown>(), preview?: PreviewHost) {
+async function setup(server = new MockServer({ importStepMs: 0 }), prefs = new Map<string, unknown>(), preview?: PreviewHost, remoteName?: string) {
   const notify = vi.fn();
-  const host = { notify, preview, prefs: { get: async (k: string) => prefs.get(k), set: async (k: string, v: unknown) => void prefs.set(k, v) } };
+  const host = { notify, preview, remoteName, prefs: { get: async (k: string) => prefs.get(k), set: async (k: string, v: unknown) => void prefs.set(k, v) } };
   const client = new EmpClient(server.factory, { token: "t", client: { kind: "browser", version: "test" } });
   const store = createWorkspaceStore(client, host);
   const stop = store.getState().start();
@@ -43,6 +43,40 @@ async function until(store: WorkspaceStore, pred: (s: ReturnType<WorkspaceStore[
   }
   throw new Error("condition not reached");
 }
+
+describe("Linked PC", () => {
+  it("opens the latest remote chat once, keeping local drafts and services independent", async () => {
+    const local = await setup();
+    const pc = await setup(undefined, undefined, undefined, "studio-pc");
+    const s = pc.store.getState;
+    await until(pc.store, (st) => st.transcript.status === "ready");
+    const first = s().threads.items[0]!.id;
+    expect(s().selectedThreadId).toBe(first);
+    expect(s().servers.status).toBe("idle");
+    expect(s().schedules.status).toBe("idle");
+    expect(local.store.getState().activeTab).toBe("new");
+    local.store.getState().setDraftText(first, "Mac draft");
+    s().setDraftText(first, "PC draft");
+    expect(local.store.getState().draftTexts[first]).toBe("Mac draft");
+    s().setNewThreadOpen(true);
+    await s().loadThreads();
+    expect(s().activeTab).toBe("new");
+    expect(s().draftTexts[first]).toBe("PC draft");
+  });
+
+  it("refreshes the selected PC transcript when the PC imports chats", async () => {
+    const { store, server } = await setup(undefined, undefined, undefined, "studio-pc");
+    await until(store, (s) => s.transcript.status === "ready");
+    const s = store.getState;
+    const id = s().selectedThreadId!;
+    const items = server.fixture.transcripts[id]!;
+    const before = s().transcript.total;
+    items.push({ kind: "assistant", text: "Update from the PC", model: null, ts: null });
+    server.notifyAll("import.finished", { sources: [] });
+    await until(store, (st) => st.transcript.total === before + 1);
+    expect(s().transcript.items.at(-1)).toMatchObject({ text: "Update from the PC" });
+  });
+});
 
 describe("Preview", () => {
   const viewer: PreviewHost = { mount: vi.fn() };

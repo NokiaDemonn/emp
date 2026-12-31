@@ -1,5 +1,7 @@
 export { EmpWorkspace, type EmpWorkspaceProps } from "./EmpWorkspace";
 export type {
+  Computer,
+  DeviceSwitcher,
   DictationSession,
   DictationUpdate,
   Disposable,

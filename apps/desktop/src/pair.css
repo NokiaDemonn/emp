@@ -80,6 +80,10 @@
   outline: none;
 }
 
+.pair__form--phone .pair__input {
+  flex-basis: 100%;
+}
+
 .pair__input:focus {
   border-color: #e8173f;
 }

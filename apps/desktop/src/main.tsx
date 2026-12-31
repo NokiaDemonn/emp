@@ -12,6 +12,8 @@ import { EmpWorkspace } from "@emp/ui";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { createDefaultHost, inTauri } from "./host";
+import { DeviceWorkspaces } from "./devices";
+import { phoneDevices } from "./phone-devices";
 import { PairScreen, clearDeviceToken, readDeviceToken } from "./pair";
 
 interface ConnectInfo {
@@ -22,6 +24,8 @@ interface ConnectInfo {
 const mode: "tauri" | "dev" | "web" = inTauri ? "tauri" : import.meta.env.DEV ? "dev" : "web";
 const useMock = mode === "dev" && new URLSearchParams(location.search).has("mock");
 const host = createDefaultHost();
+const direct = mode === "web" && !!document.querySelector('meta[name="emp-windows"]');
+const phone = mode === "web" ? phoneDevices(new URL(location.href), direct) : null;
 
 async function tauriConnect(): Promise<ConnectInfo> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -87,7 +91,9 @@ function WebRoot() {
   }, [paired]);
 
   if (!paired) return <PairScreen notice={notice} onPaired={() => setPaired(true)} />;
-  return client ? <EmpWorkspace client={client} host={host} /> : null;
+  if (!client) return null;
+  return phone ? <DeviceWorkspaces local={client} host={host} mock={false} phone={phone} />
+    : <EmpWorkspace client={client} host={host} />;
 }
 
 const root = document.getElementById("root")!;
@@ -116,5 +122,12 @@ if (!inTauri && viewport) {
 }
 
 createRoot(root).render(
-  <StrictMode>{desktopClient ? <EmpWorkspace client={desktopClient} host={host} /> : <WebRoot />}</StrictMode>,
+  <StrictMode>
+    {direct ? (phone?.currentPC
+      ? <DeviceWorkspaces local={null} host={host} mock={false} phone={phone} />
+      : <main className="pair">Open the HTTPS phone link shown by EMP Link on your PC.</main>)
+      : !desktopClient ? <WebRoot /> : inTauri || useMock
+      ? <DeviceWorkspaces local={desktopClient} host={host} mock={useMock} />
+      : <EmpWorkspace client={desktopClient} host={host} />}
+  </StrictMode>,
 );

@@ -14,6 +14,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.node.json",
     "build": "vite build",
     "tauri": "tauri"
