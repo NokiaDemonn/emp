@@ -86,10 +86,11 @@
 .emp-root .emp-device-actions {
   display: flex;
   align-items: center;
-  gap: var(--emp-spacing-3);
+  gap: var(--emp-spacing-1) var(--emp-spacing-3);
+  flex-wrap: wrap;
   padding-left: var(--emp-spacing-5);
 }
-.emp-root .emp-device-actions button:last-child { color: var(--emp-color-secondary); }
+.emp-root .emp-device-actions button:last-child:not(:only-child) { color: var(--emp-color-secondary); }
 .emp-root .emp-device-confirm button { margin-left: var(--emp-spacing-2); }
 .emp-root .emp-linked-devices [role="alert"] { color: var(--emp-color-error); }
 .emp-root .emp-linked-devices .emp-device-help {

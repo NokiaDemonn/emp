@@ -13,6 +13,7 @@ A local workspace for coding agents and terminals on macOS. Organize projects an
 - **Mac dictation & opt-in prompt coach:** On-device macOS speech recognition that stays active across app switches, plus optional prompt review (see [design/prompt-coach.md](design/prompt-coach.md)).
 - **Phone access:** Responsive mobile layout and Tailscale-only pairing served directly by `empd`.
 - **[Devices and EMP Link](apps/device-link/README.md)** let you switch between Mac and Windows chats over Tailscale. Pair a phone directly with the PC to reach its chats while the Mac is asleep.
+- **[EMP Screen](crates/emp-screen/README.md)** shows a Windows window or display on your Mac. Browser sharing is view-only. Mouse and keyboard control requires separate approval on the PC for each session.
 
 ## Development
 
@@ -33,9 +34,11 @@ EMP_DATA_DIR=/tmp/emp-dev cargo run -p empd -- serve
 
 Use an isolated data directory when experimenting. Running a daemon enables its local session importers; it does not require sending prompts to an agent.
 
-### Optional Windows companion
+### Optional Windows companions
 
 Build [EMP Link](apps/device-link/README.md#build-and-test) with Go 1.24 or newer. The [Windows preview](https://github.com/NokiaDemonn/emp/tree/windows-port) supports browsing indexed chats. Starting agent turns requires a Windows build with agent support.
+
+Build [EMP Screen](crates/emp-screen/README.md#build-on-macos) on macOS with Rust, Swift, the macOS SDK and Go 1.26 or newer. Its build script bundles the Windows control helper with the Mac viewer. Screen sharing works independently of chat pairing.
 
 ## Checks
 
@@ -55,6 +58,8 @@ cargo clippy --workspace --all-targets
 - `packages/ui`: React workspace.
 - `apps/desktop`: Tauri desktop host and browser development host.
 - `apps/device-link` pairs Windows EMP with Mac and phone clients.
+- `crates/emp-screen` contains the Mac viewer, receiver and browser sharing page.
+- `apps/screen-control` contains the Windows helper for approved control sessions.
 
 ## License
 

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Share with Mac · EMP Screen</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/share.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <header>
+        <svg class="mark" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M2 3h20v4H2zm0 7h14v4H2zm0 7h20v4H2z" />
+        </svg>
+        EMP Screen
+      </header>
+      <section>
+        <svg
+          class="diagram"
+          aria-hidden="true"
+          viewBox="0 0 184 75"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linejoin="round"
+        >
+          <rect x="2" y="5" width="78" height="52" rx="4" />
+          <path d="M40 57v11m-15 0h30" />
+          <path d="M10 14h60v34H10z" class="screen" />
+          <path d="M112 64V26q0-4 4-4h55q4 0 4 4v38M104 64h79l-4 5h-71z" />
+          <path d="M119 29h49v28h-49z" class="screen" />
+          <path class="signal" d="M60 36h64m-7-7 7 7-7 7" />
+        </svg>
+        <h1 id="title">Share your screen with <span id="mac">your Mac</span></h1>
+        <div id="control">
+          <h2>Use this PC from your Mac</h2>
+          <p>
+            Open EMP Control on this PC. Enter the six-digit code from the Mac and click
+            <strong>Share and allow control</strong>. Then select <strong>Control</strong> in EMP Screen.
+          </p>
+          <a class="download" href="/EMP-Control.exe" download="EMP-Control.exe">Download EMP Control</a>
+          <p class="note">Windows x64 · One session · Main display, mouse and keyboard</p>
+        </div>
+        <h2 id="watch">Watch only</h2>
+        <p id="status" role="status">
+          Choose a window or an entire display. You can keep other apps private by sharing one window.
+        </p>
+        <button type="button" id="action" disabled>Choose what to share</button>
+        <p class="note">No audio or recording · Stop sharing at any time</p>
+      </section>
+      <noscript>Open this page in Edge or Chrome with JavaScript enabled.</noscript>
+    </main>
+  </body>
+</html>

@@ -379,6 +379,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "emp-screen"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "futures",
+ "rand",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "empd"
 version = "0.1.0"
 dependencies = [

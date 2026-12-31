@@ -19,6 +19,12 @@ Use **Threads** to browse or search. The computer name above a chat identifies i
 
 **Close the EMP Link window on Windows to end all sharing and invalidate both codes.** After disconnection, a code can reconnect for ten minutes while EMP Link stays open. Restart the helper for fresh codes after expiry or eight wrong attempts. PC codes stay in memory. Refreshing or reopening the viewer requires entering the code again.
 
+## Watch or control the PC while working in EMP
+
+On the Mac, choose **Devices → View screen** or open **EMP Screen**. On the PC, open the address from the Mac in Edge or Chrome. Select **Choose what to share** for view-only browser sharing. For mouse and keyboard access, select **Download EMP Control**, open it and enter the Mac viewer’s code. Click **Share and allow control** on Windows, then **Control** on the Mac.
+
+**Esc** on the Mac returns to Watch. **Ctrl+Alt+F10** on Windows stops EMP Control. Screen sharing and chat access have separate controls. See [EMP Screen](../../crates/emp-screen/README.md) for setup and privacy details.
+
 ## Access and limits
 
 - Pair only devices you trust. A viewer can read indexed chats, project and agent information, receive EMP events and manage chat groups. On builds with agent messaging, it can send prompts and attachments, answer questions and stop turns. Agents keep their Windows permissions and may change files or run commands.

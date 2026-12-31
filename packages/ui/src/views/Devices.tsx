@@ -112,6 +112,21 @@ export function Devices({ devices }: Props) {
   const [error, report] = useState("");
   const [pair, choose] = useState("");
   const [confirm, ask] = useState("");
+  const [screenError, setScreenError] = useState("");
+  const [opening, setOpening] = useState("");
+  const screen = (id: string) => devices.viewScreen && (
+    <button type="button" className="emp-link" disabled={!!opening}
+      title="Watch or control the PC in EMP Screen. Approve sharing on Windows."
+      onClick={async () => {
+        setOpening(id);
+        setScreenError("");
+        try { await devices.viewScreen?.(id); }
+        catch (e) { setScreenError(e instanceof Error ? e.message : String(e)); }
+        finally { setOpening(""); }
+      }}>
+      {opening === id ? "Opening…" : "View screen"}
+    </button>
+  );
   const setTab = useWorkspace((s) => s.setSidebarTab);
   const setDrawer = useWorkspace((s) => s.setDrawerOpen);
   const generation = useRef(0);
@@ -150,6 +165,7 @@ export function Devices({ devices }: Props) {
       <IconMonitor /><span><strong>{devices.phone?.mac ?? "This Mac"}</strong><small>{devices.phone ? "Mac workspace" : "Local workspace"}</small></span>
       {devices.current === null ? <span className="emp-device-current">Current</span> : <IconReturn />}
     </button>}
+    {screenError && <p role="alert">{screenError}</p>}
     {devices.sessions.map((s) => <div key={s.id} className="emp-device-session">
       <button type="button" className="emp-device-row" aria-current={devices.current === s.id || undefined} onClick={() => go(s.id)}>
         <IconMonitor /><span><strong>{s.name}</strong><small><span className="emp-device-dot" data-online={s.status === "ready" || undefined} />
@@ -162,6 +178,7 @@ export function Devices({ devices }: Props) {
         <button type="button" className="emp-button emp-button--small" onClick={() => { ask(""); devices.disconnect(s.id); }}>Disconnect</button>
       </div> : <div className="emp-device-actions">
         <button type="button" className="emp-link" onClick={() => go(s.id)}>View chats</button>
+        {screen(s.id)}
         <button type="button" className="emp-link" onClick={() => ask(s.id)}>Disconnect</button>
       </div>}
       {devices.phone?.mac && <a className="emp-device-row" target="_blank" rel="noopener noreferrer" href={`https://${s.dns}:8443/`}>
@@ -179,10 +196,11 @@ export function Devices({ devices }: Props) {
             Windows · {p.online ? "Online" : "Offline"}</small></span>
           {p.online && <span className="emp-device-action">{pair === p.id ? "Cancel" : "Pair"}</span>}
         </button>
+        {devices.viewScreen && p.online && <div className="emp-device-actions">{screen(p.id)}</div>}
         {pair === p.id && p.online && <Pair peer={p} devices={devices} />}
       </div>)}
       {!checking && !error && !available.length && <p>{devices.sessions.length ? "No other Windows PCs found." : "Sign in to Tailscale on your PC with the same account, then refresh."}</p>}
-      {!!peers.length && <p className="emp-device-help">You’ll see the chats indexed by EMP on each PC. The Windows preview can show history but can’t send agent messages. Close EMP Link on the PC to stop sharing.</p>}
+      {!!peers.length && <p className="emp-device-help">Pair to see PC chats. Sending messages requires agent support on Windows. Close EMP Link to stop chat access. Close EMP Screen to stop viewing and control.</p>}
     </>}
   </section>;
 }

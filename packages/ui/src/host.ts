@@ -101,6 +101,8 @@ export interface DeviceSwitcher {
   list(): Promise<Computer[]>;
   select(id: string | null): void;
   connect(peer: Computer, code: string, signal: AbortSignal): Promise<void>;
+  /** Open EMP Screen in a separate native Mac window. */
+  viewScreen?(id: string): Promise<void>;
   disconnect(id: string): void;
 }
 

@@ -128,6 +128,34 @@ pub async fn emp_computers(webview: tauri::Webview) -> Result<Vec<Computer>, Str
     computers(&output.stdout)
 }
 
+/// Launch only the local, separately signed viewer. The PC cannot invoke it.
+/// Both processes recheck the device so an old row cannot pick a new owner.
+#[tauri::command]
+pub async fn emp_view_screen(webview: tauri::Webview, id: String) -> Result<(), String> {
+    if !emp_computers(webview)
+        .await?
+        .iter()
+        .any(|p| p.id == id && p.online)
+    {
+        return Err("Connect the PC to Tailscale and refresh.".into());
+    }
+    let home = std::env::var_os("HOME").ok_or("Can’t locate the Applications folder.")?;
+    let viewer = Path::new(&home).join("Applications/EMP Screen.app");
+    if !viewer.is_dir() {
+        return Err("Install EMP Screen in your Mac user’s Applications folder.".into());
+    }
+    let result = tokio::process::Command::new("/usr/bin/open")
+        .arg(viewer)
+        .args(["--args", "--pc", &id])
+        .output()
+        .await;
+    if result.is_ok_and(|o| o.status.success()) {
+        Ok(())
+    } else {
+        Err("Couldn’t open EMP Screen. Check the installation on this Mac.".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

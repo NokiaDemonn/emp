@@ -109,6 +109,10 @@ export function DeviceWorkspaces({ local, host, mock, phone }: {
     },
     sessions: [...sessions.current.values()].map(({ peer, client }) => ({ ...peer, status: client.status.state })),
     current: active,
+    viewScreen: phone ? undefined : async (id) => {
+      if (sample) throw new Error("Screen sharing is available in the Mac app.");
+      await invoke("emp_view_screen", { id });
+    },
     select,
     disconnect(id) {
       sessions.current.get(id)?.stop();

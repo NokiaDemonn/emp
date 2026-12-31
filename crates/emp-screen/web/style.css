@@ -1,0 +1,122 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: #fff;
+  color: #1f2328;
+  font:
+    15px/1.5 "Segoe UI",
+    system-ui,
+    sans-serif;
+  display: grid;
+  place-items: center;
+  min-height: 100svh;
+}
+main {
+  width: min(100%, 508px);
+  padding: 32px 28px;
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mark {
+  fill: #e8173f;
+  width: 19px;
+}
+section {
+  border-top: 1px solid #d9d9dc;
+  margin-top: 16px;
+  padding-top: 24px;
+}
+.diagram {
+  display: block;
+  width: 156px;
+  margin-bottom: 20px;
+}
+.screen {
+  fill: #f7f7f8;
+  stroke: none;
+}
+.signal {
+  stroke: #e8173f;
+  stroke-width: 3;
+}
+body.live .screen {
+  fill: #e8173f;
+  fill-opacity: 0.14;
+}
+h1 {
+  margin: 0;
+  font-size: 26px;
+  letter-spacing: -0.022em;
+  line-height: 1.23;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+p {
+  margin: 8px 0 16px;
+  color: rgba(31, 35, 40, 0.74);
+}
+button,
+.download {
+  padding: 11px 20px;
+  border: 0;
+  border-radius: 5px;
+  background: #e8173f;
+  color: #fff;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-block;
+  text-decoration: none;
+}
+button:enabled:hover,
+.download:hover {
+  background: #c9102f;
+}
+button:focus-visible,
+.download:focus-visible {
+  outline: 2px solid #1f2328;
+  outline-offset: 4px;
+}
+button:disabled {
+  cursor: default;
+  background: #f7f7f8;
+  color: #1f2328;
+}
+.note {
+  font-size: 13px;
+  margin: 9px 0 0;
+}
+
+h2 {
+  margin: 22px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+#watch {
+  border-top: 1px solid #d9d9dc;
+  padding-top: 20px;
+}
+body:not(.live) button:enabled {
+  background: #fff;
+  color: #1f2328;
+  box-shadow: inset 0 0 0 1px #d9d9dc;
+}
+body:not(.live) button:enabled:hover {
+  background: #f7f7f8;
+}
+.live #control,
+.live #watch {
+  display: none;
+}
+@media (max-height: 740px) {
+  .diagram {
+    display: none;
+  }
+}

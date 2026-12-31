@@ -98,6 +98,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             emp_connect,
             devices::emp_computers,
+            devices::emp_view_screen,
             review_prompt,
             export_file,
             links::open_file,
