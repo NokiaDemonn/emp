@@ -9,6 +9,7 @@
 
 pub mod live;
 pub mod memory;
+pub mod notes;
 pub mod rpc;
 pub mod schedules;
 pub mod types;
@@ -17,6 +18,7 @@ pub mod jobs;
 
 pub use live::*;
 pub use memory::*;
+pub use notes::*;
 pub use rpc::*;
 pub use schedules::*;
 pub use types::*;

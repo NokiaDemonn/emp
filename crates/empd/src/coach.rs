@@ -146,8 +146,9 @@ async fn run(bin: &str, args: &[&str], input: &str) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?)
 }
 
-async fn edit(input: Value) -> Result<Answer> {
-    let output = run(
+/// One text-only edit in an empty directory, with no chat history or agent tools.
+pub(crate) async fn isolated_edit(model: &str, prompt: &str, input: Value) -> Result<String> {
+    run(
         "pi",
         &[
             "--offline",
@@ -161,16 +162,20 @@ async fn edit(input: Value) -> Result<Answer> {
             "--no-themes",
             "--no-approve",
             "--model",
-            "openai/gpt-6.2-sol",
+            model,
             "--thinking",
             "low",
             "--system-prompt",
-            EDITOR,
+            prompt,
             "-p",
         ],
         &input.to_string(),
     )
-    .await?;
+    .await
+}
+
+async fn edit(input: Value) -> Result<Answer> {
+    let output = isolated_edit("openai/gpt-6.2-sol", EDITOR, input).await?;
     let body = output
         .trim()
         .trim_start_matches("```json")

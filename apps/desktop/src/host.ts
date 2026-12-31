@@ -131,6 +131,7 @@ export function createDefaultHost(): EmpHost {
       if (mac) return invoke<boolean>("open_web_url", { url }).catch(() => false);
       window.open(url, "_blank", "noopener,noreferrer");
     },
+    suggestNote: mac ? (params) => invoke("suggest_note", { params }) : undefined,
     reviewPrompt: mac ? (params) => invoke("review_prompt", { params }) : undefined,
     openFile: mac ? (path, reveal) => invoke<void>("open_file", { path, reveal }) : undefined,
     clipboard: clipboard

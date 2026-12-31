@@ -1,6 +1,7 @@
 import { createContext, Fragment, memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { Lexer, type Token, type Tokens } from "marked";
 import { fileLinkPath } from "../lib/fileLink";
+import { taskOffsets } from "../lib/noteTasks";
 import { filePreview, signIn, webPreview } from "../preview/model";
 import { useHost, useWorkspaceStore } from "../store/context";
 
@@ -39,17 +40,33 @@ function lex(text: string): Token[] {
   }
 }
 
-function Blocks({ tokens }: { tokens: Token[] }) {
+/** Only owner-authored notes allow edits. Transcript checkboxes stay passive. */
+export function NotePreview({ text, change }: { text: string; change(text: string): void }) {
+  const tokens = useMemo(() => lex(text), [text]);
+  const offsets = useMemo(() => taskOffsets(text, tokens), [text, tokens]);
+  const task = (item: Tokens.ListItem) => {
+    const at = offsets.get(item);
+    if (at === undefined) return null;
+    return <input type="checkbox" className="emp-note-check" checked={!!item.checked}
+      aria-label={item.text.split("\n", 1)[0] || "Task"}
+      onChange={() => change(text.slice(0, at) + (item.checked ? " " : "x") + text.slice(at + 1))} />;
+  };
+  return <div className="emp-md emp-note-read"><Blocks tokens={tokens} task={task} /></div>;
+}
+
+type Task = (item: Tokens.ListItem) => ReactNode;
+
+function Blocks({ tokens, task }: { tokens: Token[]; task?: Task }) {
   return (
     <>
       {tokens.map((t, i) => (
-        <Block key={i} token={t} />
+        <Block key={i} token={t} task={task} />
       ))}
     </>
   );
 }
 
-function Block({ token: t }: { token: Token }): ReactNode {
+function Block({ token: t, task }: { token: Token; task?: Task }): ReactNode {
   switch (t.type) {
     case "space":
     case "def":
@@ -86,8 +103,8 @@ function Block({ token: t }: { token: Token }): ReactNode {
       const l = t as Tokens.List;
       const items = l.items.map((item, i) => (
         <li key={i} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task && <span className="emp-md__check" aria-label={item.checked ? "Done" : "Not done"} />}
-          <Blocks tokens={item.tokens.filter((x) => x.type !== "checkbox")} />
+          {item.task && (task?.(item) ?? <span className="emp-md__check" aria-label={item.checked ? "Done" : "Not done"} />)}
+          <Blocks tokens={item.tokens.filter((x) => x.type !== "checkbox")} task={task} />
         </li>
       ));
       return l.ordered ? (

@@ -42,6 +42,7 @@ import type { DroppedFolder } from "../lib/attach";
 import { isHex } from "../lib/color";
 import type { MemoryChoice } from "../lib/memory";
 import { createThreadTitles, threadTitle, type TitleEdits } from "./threadTitles";
+import { createNotebook } from "./notebook";
 import { createSavedThreads } from "./savedThreads";
 import { isCopilotModel } from "../lib/models";
 import { DEFAULT_LAYOUT, DEFAULT_SETTINGS, normalizeSettings, type Arrangement, type UiSettings } from "./settings";
@@ -59,7 +60,7 @@ import {
 /** The client surface the UI uses. `EmpClient` satisfies it; tests may pass a fake. */
 export type WorkspaceClient = Pick<EmpClient, "request" | "on" | "onStateChange" | "status" | "reconnect">;
 
-export type Section = "threads" | "import" | "agents" | "terminals" | "servers" | "schedules" | "projects" | "settings";
+export type Section = "threads" | "import" | "agents" | "terminals" | "servers" | "notes" | "schedules" | "projects" | "settings";
 
 /** The Suki panel: one coordinator conversation at a time, over whatever page is open. */
 export interface SukiState {
@@ -306,6 +307,7 @@ export interface WorkspaceState {
 }
 
 export interface WorkspaceActions {
+  notebook: ReturnType<typeof createNotebook>;
   /** Subscribes to the client and loads data. Returns the matching teardown. Re-entrant. */
   start(): () => void;
   showSection(section: Section): void;
@@ -373,7 +375,7 @@ export interface WorkspaceActions {
   chooseMemory(draft: string, choice: MemoryChoice): void;
   setDraftText(draft: string, text: string): void;
   setNewThreadCwd(cwd: string | null): void;
-  clearDraft(draft: string, sent?: { text: string; files: DraftFile[] }): void;
+  clearDraft(draft: string, sent?: { text: string; files: DraftFile[]; notes?: MemoryChoice["notes"] }): void;
   loadCommands(harness: Harness, agentId: string | null): Promise<void>;
   /** Runs a slash command in the harness's terminal UI: the open thread's session, or a fresh one of `agentId`. */
   runCommand(text: string, target: { threadId: string } | { agentId: string }, scope?: string): Promise<boolean>;
@@ -611,7 +613,7 @@ export function pageContext(state: WorkspaceState): string {
   const page = tab.slice(5);
   const project = selectedProject(state);
   if (page === "projects" && project) return `project "${project.name}" (${project.rootPath})`;
-  const names: Record<string, string> = { agents: "Agents", terminals: "Terminals", servers: "Dev servers", schedules: "Scheduled", import: "Sources", projects: "Projects" };
+  const names: Record<string, string> = { agents: "Agents", terminals: "Terminals", servers: "Dev servers", schedules: "Scheduled", import: "Sources", projects: "Projects", notes: "Notes" };
   return `the ${names[page] ?? page} page`;
 }
 
@@ -649,7 +651,7 @@ function agentSelection(state: AgentSelection, patch: Partial<AgentSelection>) {
 }
 
 function hasNewDraft(state: WorkspaceState) {
-  return !!(state.draftTexts[NEW_DRAFT] || state.drafts[NEW_DRAFT]?.length || state.newThread.sending);
+  return !!(state.draftTexts[NEW_DRAFT] || state.drafts[NEW_DRAFT]?.length || state.memoryChoices[NEW_DRAFT]?.notes?.length || state.newThread.sending);
 }
 
 export function newThreadProject(state: WorkspaceState): Project | null {
@@ -917,6 +919,7 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
 
     return {
       ...initialWorkspaceState(client.status),
+      notebook: createNotebook(client, host?.remoteName ? undefined : host?.prefs),
 
       start() {
         const offs: Array<() => void> = [];
@@ -1314,7 +1317,18 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           set((s) => ({ suki: { ...s.suki, error: "Suki isn't set up yet: restart empd so it creates the profile." } }));
           return false;
         }
-        const context = pageContext(st);
+        let context = pageContext(st);
+        if (st.activeTab === "page:notes" && !host?.remoteName) {
+          const { note, dirty, busy, saveError } = st.notebook.state.getState();
+          // A stable shared ID lets Suki resolve “this note”. Never expose its
+          // title, body, relatives or an unsaved change through page context.
+          if (note?.suki && !dirty && !busy && !saveError) {
+            context += ` (shared note_id ${note.id}, use read_note only when asked)`;
+          } else if (note) {
+            context += " (no shared revision here, use only note text the owner supplies)";
+          }
+          context += ". For note-writing requests, return the finished Markdown note with a short heading. The owner reviews and saves it in EMP.";
+        }
         const threadId = st.suki.threadId;
         const picks = {
           ...(st.suki.model ? { model: st.suki.model } : {}),
@@ -1587,7 +1601,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           if (text) draftTexts[draft] = text;
           else delete draftTexts[draft];
           const memoryChoices = { ...s.memoryChoices };
-          if (!text) delete memoryChoices[draft];
+          if (!text) {
+            const notes = memoryChoices[draft]?.notes;
+            if (notes?.length) memoryChoices[draft] = { notes };
+            else delete memoryChoices[draft];
+          }
           return { draftTexts, memoryChoices };
         });
       },
@@ -1606,7 +1624,11 @@ export function createWorkspaceStore(client: WorkspaceClient, host?: Pick<EmpHos
           if (remaining?.length) drafts[draft] = remaining;
           else delete drafts[draft];
           const memoryChoices = { ...s.memoryChoices };
+          const notes = sent && memoryChoices[draft]?.notes?.filter((n) => !sent.notes?.includes(n));
           if (!draftTexts[draft]) delete memoryChoices[draft];
+          if (notes?.length || memoryChoices[draft]?.notes) {
+            memoryChoices[draft] = { ...memoryChoices[draft], notes: notes?.length ? notes : undefined };
+          }
           return { drafts, draftTexts, memoryChoices };
         });
       },

@@ -297,6 +297,26 @@ describe("workspace store against the mock daemon", () => {
     expect(s().newThreadCwd).toBe("/tmp/work");
   });
 
+  it("keeps note selections in their chat and clears only the notes acknowledged by a send", async () => {
+    const { store } = await setup();
+    const s = store.getState;
+    const first = { id: "idea", version: "v1", title: "Plan" };
+    const later = { ...first, version: "v2" };
+    s().chooseMemory("new", { notes: [first] });
+    s().setDraftText("new", "");
+    s().showSection("notes");
+    expect(s().activeTab).toBe("page:notes");
+    expect(pageContext(s())).not.toContain("Plan");
+    expect(s().memoryChoices["suki"]).toBeUndefined();
+    expect(s().memoryChoices["new"]?.notes).toEqual([first]);
+    s().setDraftText("new", "read");
+    s().chooseMemory("new", { notes: [later] });
+    s().clearDraft("new", { text: "read", files: [], notes: [first] });
+    expect(s().memoryChoices["new"]?.notes).toEqual([later]);
+    s().clearDraft("new", { text: "", files: [], notes: [later] });
+    expect(s().memoryChoices["new"]).toBeUndefined();
+  });
+
   it("keeps failed starts editable and never switches back over a tab picked mid-start", async () => {
     const { store } = await setup();
     const s = store.getState;
@@ -900,6 +920,27 @@ describe("models, projects and terminal agents (mock daemon)", () => {
     expect(s().serverOps[4302]).toEqual({ state: "error", error: "EMP's own daemon can't be stopped from here" });
     await until(store, (st) => st.servers.status === "ready");
     expect(s().servers.data!.some((d) => d.pid === 4302)).toBe(true);
+  });
+
+  it("only identifies a saved, explicitly shared note to a Suki chat and never includes its text", async () => {
+    const { store, server } = await setup();
+    const s = store.getState;
+    const book = s().notebook;
+    await book.restore();
+    await book.create(null, { title: "Personal concept", body: "Private material" });
+    s().showSection("notes");
+    const id = book.state.getState().note!.id;
+    for (const shared of [false, true, false]) {
+      book.edit({ suki: shared });
+      await book.flush();
+      s().selectSukiChat(null);
+      expect(await s().sendToSuki("Refine this note")).toBe(true);
+      const row = server.fixture.transcripts[s().suki.threadId!]![0]!;
+      if (row.kind !== "user") throw new Error("Expected owner message");
+      expect(row.text.includes("shared note_id " + id)).toBe(shared);
+      expect(row.text).not.toContain("Private material");
+      expect(row.text).not.toContain("Personal concept");
+    }
   });
 
   it("Suki: opens on the latest conversation, starts a new one with the page as context, stays out of the thread list", async () => {

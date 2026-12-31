@@ -3,7 +3,7 @@
 // The transport is NOT part of the host: the host builds an `EmpClient` from its own
 // `TransportFactory` and passes the client to <EmpWorkspace> next to the host.
 
-import type { PromptReview, PromptReviewParams } from "@emp/protocol";
+import type { NoteSuggestParams, NoteText, PromptReview, PromptReviewParams } from "@emp/protocol";
 
 export type EmpHostKind = "emp-desktop" | "orion-plugin" | "browser";
 
@@ -112,6 +112,8 @@ export interface EmpHost {
   preview?: PreviewHost;
   /** Desktop can use its bundled one-shot reviewer independently of the running login item. */
   reviewPrompt?(params: PromptReviewParams): Promise<PromptReview>;
+  /** Propose text for one note without requiring a restart of the running coordinator. */
+  suggestNote?(params: NoteSuggestParams): Promise<NoteText>;
   /** Only available when this host provides voice input. Start from a user gesture. */
   dictate?(report: (update: DictationUpdate) => void): DictationSession;
   kind: EmpHostKind;

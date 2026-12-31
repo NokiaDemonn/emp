@@ -37,6 +37,14 @@ import type { TurnReport } from "./generated/TurnReport";
 import type { MemoryChanged } from "./generated/MemoryChanged";
 import type { MemoryLibrary } from "./generated/MemoryLibrary";
 import type { MemoryTarget } from "./generated/MemoryTarget";
+import type { NoteText } from "./generated/NoteText";
+import type { NoteSuggestParams } from "./generated/NoteSuggestParams";
+import type { Note } from "./generated/Note";
+import type { NoteSummary } from "./generated/NoteSummary";
+import type { NoteWrite } from "./generated/NoteWrite";
+import type { NoteQuery } from "./generated/NoteQuery";
+import type { NoteId } from "./generated/NoteId";
+import type { NoteRevision } from "./generated/NoteRevision";
 import type { MemoryVersion } from "./generated/MemoryVersion";
 import type { MemoryRevision } from "./generated/MemoryRevision";
 import type { MemoryEdit } from "./generated/MemoryEdit";
@@ -110,6 +118,11 @@ export interface EmpMethods {
   "jobs.reviewed": { params: AttemptParams; result: AgentJob };
   "jobs.choose": { params: AttemptParams; result: AgentJob };
   "work.recent": { params: ThreadIdParams; result: TurnReport[] };
+  "notes.suggest": { params: NoteSuggestParams; result: NoteText };
+  "notes.list": { params: NoteQuery; result: NoteSummary[] };
+  "notes.get": { params: NoteId; result: Note };
+  "notes.save": { params: NoteWrite; result: Note };
+  "notes.delete": { params: NoteRevision; result: null };
   "memory.list": { params: undefined; result: MemoryLibrary };
   "memory.preview": { params: MemoryTarget; result: MemoryLibrary };
   "memory.history": { params: MemoryVersion; result: MemoryRevision[] };
@@ -230,6 +243,7 @@ export interface EmpNotifications {
   "thread.event": ThreadEvent;
   "thread.renamed": Thread;
   "jobs.changed": null;
+  "notes.changed": null;
   "memory.changed": MemoryChanged;
   "threads.savedChanged": Thread[];
   "settings.changed": DaemonSettings;
@@ -258,6 +272,11 @@ export const EMP_METHODS = [
   "jobs.reviewed",
   "jobs.choose",
   "work.recent",
+  "notes.suggest",
+  "notes.list",
+  "notes.get",
+  "notes.save",
+  "notes.delete",
   "memory.list",
   "memory.preview",
   "memory.history",
@@ -332,6 +351,7 @@ export const EMP_NOTIFICATIONS = [
   "thread.event",
   "thread.renamed",
   "jobs.changed",
+  "notes.changed",
   "memory.changed",
   "threads.savedChanged",
   "settings.changed",

@@ -504,7 +504,7 @@
   min-height: var(--emp-touch);
   border-radius: var(--emp-spacing-2);
 }
-.emp-root[data-compact] :is(input, select, textarea):not([type="checkbox"]):not([type="range"]):not(.xterm-helper-textarea) {
+.emp-root[data-compact] :is(input, select, textarea):not([type="checkbox"]):not([type="range"]):not(.xterm-helper-textarea, .emp-note-title) {
   font-size: var(--emp-spacing-4);
   scroll-margin-block: var(--emp-spacing-4);
 }

@@ -8,7 +8,9 @@ import { ThreadDialog } from "./ThreadDialog";
 import { ExportSkill, SkillEditor, SkillText, type SkillDraft } from "./SkillEditor";
 import { ConfirmButton, Switch } from "./controls";
 import { ProjectTools, Reports, useProjectReferences } from "./ProjectTools";
-import { IconClose, IconMemory } from "./icons";
+import { IconClose, IconMemory, IconNotes } from "./icons";
+import { NotePicker } from "./NotePicker";
+import { noteTitle } from "../store/notebook";
 import "../styles/memory.css";
 
 function useLibrary(target: MemoryTarget | null, enabled = true) {
@@ -257,18 +259,19 @@ export function useTurnMemory(draft: string, target: MemoryTarget, recipient: st
   const choice = useWorkspace((s) => s.memoryChoices[draft]) ?? {};
   const set = (patch: MemoryChoice) => store.getState().chooseMemory(draft, patch);
   const [open, show] = useState(false);
-  const [tab, switchTab] = useState<"memory" | "code" | "checks" | "compare">("memory");
+  const [tab, switchTab] = useState<"memory" | "notes" | "code" | "checks" | "compare">("memory");
   const scope = library?.target ?? null;
   const references = useProjectReferences(scope, text, choice);
   const code = !!scope?.projectId;
   const items = library ? recall(library, text, choice) : [];
   const selected = items.map((entry) => entry.version);
   const countLabel = (items.every((e) => e.skill) ? "skill" : items.some((e) => e.skill) ? "item" : "preference") + (items.length > 1 ? "s" : "");
-  const label = references.length ? `Shared context · ${references.length} code excerpt${references.length === 1 ? "" : "s"}` : selected.length ? `${selected.length} ${countLabel} for ${recipient}` : "Shared memory";
+  const notes = choice.notes ?? [];
+  const label = notes.length ? `Shared context · ${notes.length} note${notes.length === 1 ? "" : "s"}` : references.length ? `Shared context · ${references.length} code excerpt${references.length === 1 ? "" : "s"}` : selected.length ? `${selected.length} ${countLabel} for ${recipient}` : "Shared memory";
   const turn = (body: string) => {
     if (!library) return undefined;
     const options = store.getState().memoryChoices[draft] ?? {};
-    const current = memoryTurn(library, body, options);
+    const current = memoryTurn(library, body, { ...options, notes: options.notes?.filter((n) => notes.includes(n)) });
     // If a late composer change occurred, never send a preference the owner hasn't seen.
     if (current) {
       current.include = current.include.filter((version) => selected.includes(version));
@@ -277,26 +280,39 @@ export function useTurnMemory(draft: string, target: MemoryTarget, recipient: st
     return current;
   };
   const button = library && <>
-    <button type="button" className="emp-memory-button" title={code ? "Shared context · Preferences, project code and checks" : label} aria-label={label} data-used={!!(selected.length + references.length) || undefined}
-      onClick={() => { switchTab(references.length ? "code" : "memory"); show(true); }}>
+    <button type="button" className="emp-memory-button" title="Shared context · Notes, preferences and project tools" aria-label={label} data-used={!!(selected.length + references.length + notes.length) || undefined}
+      onClick={() => { switchTab(notes.length ? "notes" : references.length ? "code" : "memory"); show(true); }}>
       <IconMemory />{references.length > 0 && <span>{references.length} code</span>}{selected.length > 0 && <span>{selected.length}<span className="emp-memory-button__word"> {countLabel}</span></span>}
     </button>
     {open && <ThreadDialog title="Shared context" close={() => show(false)}>
       <div className="emp-thread-editor">
-        {(code || scope?.threadId) && <div className="emp-tools-tabs">
+        <div className="emp-tools-tabs">
           <button className="emp-button" aria-pressed={tab === "memory"} onClick={() => switchTab("memory")}>Preferences</button>
+          <button className="emp-button" aria-pressed={tab === "notes"} onClick={() => switchTab("notes")}>Notes</button>
           {code && <button className="emp-button" aria-pressed={tab === "code"} onClick={() => switchTab("code")}>Project code</button>}
           {scope?.threadId && <button className="emp-button" aria-pressed={tab === "checks"} onClick={() => switchTab("checks")}>Checks</button>}
           {code && <button className="emp-button" aria-pressed={tab === "compare"} onClick={() => switchTab("compare")}>Compare</button>}
-        </div>}
-        {tab === "compare" && code && scope?.projectId ? <ProjectComparisons key={scope.projectId} project={scope.projectId} preferred={scope.agentId} initial={text} close={() => show(false)} />
+        </div>
+        {tab === "notes" ? <NotePicker choice={choice} set={set} />
+          : tab === "compare" && code && scope?.projectId ? <ProjectComparisons key={scope.projectId} project={scope.projectId} preferred={scope.agentId} initial={text} close={() => show(false)} />
           : tab === "code" && code && scope ? <ProjectTools target={scope} references={references} set={set} />
           : tab === "checks" && scope?.threadId ? <Reports key={scope.threadId} threadId={scope.threadId} close={() => show(false)} />
           : <MemoryPanel library={library} preview={{ choice, set, recipient, selected, close: () => show(false) }} />}
       </div>
     </ThreadDialog>}
   </>;
-  return { button, turn, markExternal: () => set({ external: true }) };
+  const attachedNotes = notes.map((n) => <div key={n.id} className="emp-attached-note">
+    <IconNotes />
+    <span className="emp-truncate">{noteTitle(n)}</span>
+    <button type="button" className="emp-icon-button" aria-label={`Remove note ${noteTitle(n)}`}
+      onClick={() => set({ notes: notes.filter((item) => item.id !== n.id) })}><IconClose /></button>
+  </div>);
+  const noteBlock = (msg: string) => {
+    if (!notes.length) return;
+    if (!library?.target) return "Shared context is unavailable. Wait for it to reconnect or remove the attached notes.";
+    if (msg.trimStart().startsWith("/")) return "Send a regular message with these notes or remove them to run a command.";
+  };
+  return { button, turn, attachedNotes, noteBlock, markExternal: () => set({ external: true }) };
 }
 
 /** Kept above the changing thread view so a fast first-turn transition cannot lose Undo. */

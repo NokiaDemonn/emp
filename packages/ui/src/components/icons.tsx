@@ -23,6 +23,12 @@ function Icon({ children, size = 16 }: { children: ReactNode; size?: number }) {
   );
 }
 
+export const IconNotes = () => (
+  <Icon>
+    <path d="M3 2h10v8l-3 4H3zM9.5 14v-4H13M5.5 5h5m-5 2.5h3" />
+  </Icon>
+);
+
 export const IconMemory = () => (
   <Icon>
     <path d="M2 4.5 8 1.6l6 2.9-6 2.9-6-2.9ZM2 8l6 2.9L14 8M2 11.5l6 2.9 6-2.9" />

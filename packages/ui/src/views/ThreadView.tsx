@@ -456,6 +456,8 @@ function Composer({ thread }: { thread: Thread }) {
 
   const submitText = async (raw: string, mode: "prompt" | "steer" | "follow-up", force = false) => {
     const msg = raw.trim();
+    const blocked = memory.noteBlock(msg);
+    if (blocked) return setComposerError(blocked);
     const attached = draft.ids.length + draft.folders.length;
     if (voice.active || (!msg && attached === 0) || draft.uploading) return;
     const name = raw.startsWith("/") && attached === 0 ? slashName(msg) : null;
@@ -591,6 +593,7 @@ function Composer({ thread }: { thread: Thread }) {
         {voice.status}
         {coach.panel}
         {!voice.active && slash.menu}
+        {memory.attachedNotes}
         <DraftFiles draft={thread.id} agentId={thread.agentId} grants={thread.harness === "claude"} />
         <div className="emp-composer__row">
           <textarea

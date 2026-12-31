@@ -150,6 +150,10 @@ pub struct MemoryTurn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub references: Option<Vec<crate::CodeReference>>,
+    /// Exact note versions chosen for this message. No automatic recall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub notes: Option<Vec<String>>,
     pub learn: bool,
 }
 

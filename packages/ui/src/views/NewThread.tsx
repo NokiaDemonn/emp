@@ -108,6 +108,8 @@ export function NewThread() {
 
   const submitText = async (raw: string) => {
     const msg = raw.trim();
+    const blocked = memory.noteBlock(msg);
+    if (blocked) return setNewThreadError(blocked);
     const attached = draft.ids.length + draft.folders.length;
     if (voice.active || !agent || (!msg && attached === 0) || draft.uploading || state.sending) return;
     const run = slashName(msg) && attached === 0 ? commandRun(msg, await slash.ensure()) : "chat";
@@ -219,6 +221,7 @@ export function NewThread() {
           {voice.status}
           {coach.panel}
           {!voice.active && slash.menu}
+          {memory.attachedNotes}
           <DraftFiles draft={DRAFT} />
           <div className="emp-composer__row">
             <textarea

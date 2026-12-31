@@ -43,12 +43,31 @@ async fn emp_connect() -> Result<daemon::ConnectInfo, String> {
 #[cfg(target_os = "macos")]
 #[tauri::command]
 async fn review_prompt(params: serde_json::Value) -> Result<serde_json::Value, String> {
+    text_request("review-prompt", params).await
+}
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+async fn suggest_note(webview: tauri::Webview, params: serde_json::Value) -> Result<serde_json::Value, String> {
+    if webview.label() != "main" {
+        return Err("Only the main EMP window can request a draft.".into());
+    }
+    let response = text_request("suggest-note", params).await
+        .map_err(|_| "Couldn’t reach Suki. Reopen EMP and try again.")?;
+    // The helper returns a controlled error string rather than including the draft
+    // or provider diagnostics in a log or an error message.
+    serde_json::from_value::<Result<serde_json::Value, String>>(response)
+        .map_err(|_| "Suki returned an invalid draft.")?
+}
+
+#[cfg(target_os = "macos")]
+async fn text_request(action: &'static str, params: serde_json::Value) -> Result<serde_json::Value, String> {
     use std::{io::Write, process::{Command, Stdio}, sync::OnceLock};
     static PATH: OnceLock<String> = OnceLock::new();
     tauri::async_runtime::spawn_blocking(move || {
         let exe = std::env::current_exe().map_err(|_| "Can't locate EMP.app.")?;
         let mut child = Command::new(exe.with_file_name("empd"))
-            .arg("review-prompt")
+            .arg(action)
             .env("PATH", PATH.get_or_init(daemon::login_path))
             .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
             .spawn().map_err(|_| "Couldn't start Prompt Coach.")?;
@@ -100,6 +119,7 @@ pub fn run() {
             devices::emp_computers,
             devices::emp_view_screen,
             review_prompt,
+            suggest_note,
             export_file,
             links::open_file,
             preview::start_preview,

@@ -94,6 +94,31 @@ pub async fn dispatch(state: &State, method: &str, raw: Value) -> RpcResult {
             let p: emp_protocol::ThreadIdParams = required(raw)?;
             ok(crate::work::recent(state, p.thread_id).await.map_err(internal)?)
         }
+        methods::NOTES_SUGGEST => ok(crate::note_writer::suggest(required(raw)?).await
+            .map_err(|message| error(codes::INTERNAL, message))?),
+        methods::NOTES_LIST => {
+            let p: emp_protocol::NoteQuery = params(raw)?;
+            ok(state.with_store(move |s| s.notes(&p.query, false)).await.map_err(internal)?)
+        }
+        methods::NOTES_GET => {
+            let p: emp_protocol::NoteId = required(raw)?;
+            ok(state.with_store(move |s| s.note(&p.id, false)).await
+                .map_err(|e| error(codes::NOT_FOUND, e.to_string()))?)
+        }
+        methods::NOTES_SAVE => {
+            let draft = required(raw)?;
+            let saved = state.with_store(move |s| s.save_note(draft)).await
+                .map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?;
+            state.notify(emp_protocol::RpcNotification::new(emp_protocol::notifications::NOTES_CHANGED, ()));
+            ok(saved)
+        }
+        methods::NOTES_DELETE => {
+            let revision = required(raw)?;
+            state.with_store(move |s| s.delete_note(revision)).await
+                .map_err(|e| error(codes::INVALID_PARAMS, e.to_string()))?;
+            state.notify(emp_protocol::RpcNotification::new(emp_protocol::notifications::NOTES_CHANGED, ()));
+            ok(())
+        }
         methods::MEMORY_LIST => ok(state.with_store(|s| s.memories(None)).await.map_err(internal)?),
         methods::MEMORY_PREVIEW => {
             let target: emp_protocol::MemoryTarget = required(raw)?;

@@ -1640,6 +1640,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn notes_reach_only_the_selected_driver_and_the_granted_coordinator() {
+        use axum::{body::to_bytes, extract::State as AxState, http::{HeaderMap, StatusCode, header}};
+        use emp_protocol::{MemoryTurn, NoteWrite, SessionRef};
+        use serde_json::json;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = State::open(dir.path().into()).unwrap();
+        let (target, selected, shared) = state.with_store(|s| {
+            s.apply_import(&[emp_core::ThreadUpsert {
+                import_source: ImportSourceKind::Pi, import_key: "test".into(), import_path: "fixture".into(),
+                fingerprint: "1".into(), harness: Harness::Pi, title: "Test".into(), cwd: None, project_root: None,
+                model: None, message_count: None, created_at: 1, updated_at: 2, parent_key: None, automated: false,
+                session: SessionRef { harness: Harness::Pi, session_id: "test".into(), path: None, home: None, profile: None },
+            }], &[])?;
+            let target = s.memory_target(&s.thread_by_import_key("test")?.unwrap().id)?;
+            let selected = s.save_note(NoteWrite { body: "one-turn text".into(), ..Default::default() })?;
+            let shared = s.save_note(NoteWrite { body: "shared with Suki".into(), suki: true, ..Default::default() })?;
+            Ok((target, selected, shared))
+        }).await.unwrap();
+        let session = state.live.get_or_create(target.thread_id.as_deref().unwrap(), ImportSourceKind::Pi);
+        let mut commands = fake_driver(&session);
+        let turn = QueuedTurn {
+            msg: "Summarize".into(), harness: Harness::Pi, settings: TurnSettings::default(),
+            memory: Some(MemoryTurn { target, notes: Some(vec![selected.version]), include: vec![], references: None, learn: false }),
+        };
+        dispatch_turn(&state, &session, turn, None).await.unwrap();
+        let DriverCmd::Prompt(msg) = commands.try_recv().unwrap() else { panic!("expected prompt") };
+        assert!(msg.text.contains("one-turn text"));
+        assert!(!msg.text.contains("shared with Suki"));
+
+        let suki = state.live.get_or_create("pending:suki", ImportSourceKind::Pi);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::AUTHORIZATION, format!("Bearer {}", state.live.grant(&suki)).parse().unwrap());
+        let request = |id: &str| json!({"id":1, "jsonrpc":"2.0", "method":"tools/call",
+            "params":{"name":"read_note","arguments":{"note_id":id}}}).to_string();
+        for (id, allowed) in [(&selected.id, false), (&shared.id, true)] {
+            let response = crate::mcp::handle(AxState(state.clone()), headers.clone(), request(id)).await;
+            let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+            let result = serde_json::from_slice::<serde_json::Value>(&bytes).unwrap();
+            assert_eq!(result["result"]["isError"], !allowed);
+            assert_eq!(result.to_string().contains("shared with Suki"), allowed);
+            assert!(!result.to_string().contains("one-turn text"));
+        }
+        state.live.grant(&suki);
+        let expired = crate::mcp::handle(AxState(state), headers, request(&shared.id)).await;
+        assert_eq!(expired.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
     async fn guard_interrupts_once_holds_follow_ups_and_revokes_delegation() {
         let dir = tempfile::tempdir().unwrap();
         let state = State::open(dir.path().into()).unwrap();

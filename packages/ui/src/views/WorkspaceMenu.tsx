@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Kbd } from "../components/common";
-import { IconAgents, IconClock, IconClose, IconFolder, IconMenu, IconMonitor, IconPlus, IconServer, IconSettings, IconSources, IconSuki, IconTerminal } from "../components/icons";
+import { IconAgents, IconClock, IconClose, IconFolder, IconMenu, IconMonitor, IconNotes, IconPlus, IconServer, IconSettings, IconSources, IconSuki, IconTerminal } from "../components/icons";
 import { useHost, useWorkspace } from "../store/context";
 import { NAV_LABELS, isSidebarNav, type NavId } from "../store/settings";
 import type { Section } from "../store/workspace";
@@ -29,11 +29,15 @@ export function SidebarNav() {
   const newThread = useWorkspace((s) => s.setNewThreadOpen);
   const showSuki = nav.some((e) => e.id === "suki" && e.visible);
   const showNew = nav.some((e) => e.id === "new" && e.visible);
-  const showPreview = useHost().preview && nav.some((e) => e.id === "preview" && e.visible);
+  const { preview, remoteName } = useHost();
+  const showNotes = !remoteName && nav.some((e) => e.id === "notes" && e.visible);
+  const notesOpen = useWorkspace((s) => s.activeTab === "page:notes");
+  const show = useWorkspace((s) => s.showSection);
+  const showPreview = preview && nav.some((e) => e.id === "preview" && e.visible);
   const previewing = useWorkspace((s) => !!s.previews[s.activeTab]);
   const openPreview = useWorkspace((s) => s.openPreview);
   const closePreview = useWorkspace((s) => s.closePreview);
-  if (!showSuki && !showNew && !showPreview) return null;
+  if (!showSuki && !showNew && !showPreview && !showNotes) return null;
   return (
     <div className="emp-nav">
       {showSuki && (
@@ -49,6 +53,11 @@ export function SidebarNav() {
       {showPreview && (
         <NavItem id="preview" icon={<IconMonitor />} current={previewing} onClick={() => previewing ? closePreview() : openPreview()}>
           <Shortcut letter="P" shift />
+        </NavItem>
+      )}
+      {showNotes && (
+        <NavItem id="notes" icon={<IconNotes />} current={notesOpen} onClick={() => show("notes")}>
+          <Shortcut letter="N" shift />
         </NavItem>
       )}
     </div>

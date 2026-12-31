@@ -183,6 +183,7 @@ export function usePasteFiles(draft: string) {
 
 export function useDraft(draft: string) {
   const files = useWorkspace((s) => s.drafts[draft] ?? NO_FILES);
+  const notes = useWorkspace((s) => s.memoryChoices[draft]?.notes);
   const text = useWorkspace((s) => s.draftTexts[draft] ?? "");
   const setDraftText = useWorkspace((s) => s.setDraftText);
   const clearDraft = useWorkspace((s) => s.clearDraft);
@@ -191,7 +192,7 @@ export function useDraft(draft: string) {
     files,
     text,
     setText: (value: string) => setDraftText(draft, value),
-    sent: () => clearDraft(draft, { text, files: ready }),
+    sent: () => clearDraft(draft, { text, files: ready, notes }),
     ids: ready.filter((f) => f.id).map((f) => f.id!),
     /** Folders handed over as context (their `[Attached: …/]` lines go in the text). */
     folders: ready.filter((f) => f.folder?.use === "context" && f.folder.path).map((f) => f.folder!.path!),

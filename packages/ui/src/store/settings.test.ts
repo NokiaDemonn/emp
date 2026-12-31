@@ -21,7 +21,7 @@ describe("normalizeSettings", () => {
         { id: "sources", visible: true },
       ],
     });
-    expect(s.nav.map((e) => e.id)).toEqual(["suki", "new", "preview", "terminals", "servers", "schedules", "projects", "agents", "sources", "settings"]);
+    expect(s.nav.map((e) => e.id)).toEqual(["suki", "new", "preview", "notes", "terminals", "servers", "schedules", "projects", "agents", "sources", "settings"]);
     expect(s.nav.find((e) => e.id === "sources")).toEqual({ id: "sources", visible: false });
     expect(s.nav.find((e) => e.id === "settings")).toEqual({ id: "settings", visible: true });
   });
@@ -35,7 +35,7 @@ describe("normalizeSettings", () => {
 
   it("puts a nav item added since the save next to its neighbour", () => {
     const saved = ["settings", "terminals", "new", "projects", "agents", "sources"].map((id) => ({ id, visible: true }));
-    expect(normalizeSettings({ nav: saved }).nav.map((e) => e.id)).toEqual(["suki", "new", "preview", "settings", "terminals", "servers", "schedules", "projects", "agents", "sources"]);
+    expect(normalizeSettings({ nav: saved }).nav.map((e) => e.id)).toEqual(["suki", "new", "preview", "notes", "settings", "terminals", "servers", "schedules", "projects", "agents", "sources"]);
     expect(NAV_IDS).toContain("servers");
   });
 
@@ -43,7 +43,8 @@ describe("normalizeSettings", () => {
     const nav = NAV_IDS.slice().reverse().map((id) => ({ id, visible: id !== "suki" }));
     const normalized = normalizeSettings({ nav }).nav;
     expect(normalized.slice(0, 3)).toEqual([{ id: "suki", visible: false }, { id: "new", visible: true }, { id: "preview", visible: true }]);
-    expect(normalized.slice(3)).toEqual(nav.slice(0, -3));
+    expect(normalized[3]).toEqual({ id: "notes", visible: true });
+    expect(normalized.slice(4)).toEqual(nav.slice(0, -4));
   });
 
   it("accepts #rrggbb colours, maps old preset names, and rejects junk", () => {
@@ -98,7 +99,7 @@ describe("settings → root styles", () => {
 describe("moveNav", () => {
   it("moves within bounds only", () => {
     const nav = DEFAULT_SETTINGS.nav;
-    expect(moveNav(nav, "servers", -1).map((e) => e.id).slice(0, 5)).toEqual(["suki", "new", "preview", "servers", "terminals"]);
+    expect(moveNav(nav, "servers", -1).map((e) => e.id).slice(0, 6)).toEqual(["suki", "new", "preview", "notes", "servers", "terminals"]);
     expect(moveNav(nav, "terminals", -1)).toBe(nav);
     expect(moveNav(nav, "new", 1)).toBe(nav);
     expect(moveNav(nav, "suki", -1)).toBe(nav);

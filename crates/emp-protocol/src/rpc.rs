@@ -115,6 +115,11 @@ pub mod methods {
     pub const JOBS_CHOOSE: &str = "jobs.choose";
     pub const JOBS_RETRY: &str = "jobs.retry";
     pub const WORK_RECENT: &str = "work.recent";
+    pub const NOTES_SUGGEST: &str = "notes.suggest";
+    pub const NOTES_LIST: &str = "notes.list";
+    pub const NOTES_GET: &str = "notes.get";
+    pub const NOTES_SAVE: &str = "notes.save";
+    pub const NOTES_DELETE: &str = "notes.delete";
     pub const MEMORY_LIST: &str = "memory.list";
     pub const MEMORY_PREVIEW: &str = "memory.preview";
     pub const MEMORY_HISTORY: &str = "memory.history";
@@ -265,6 +270,7 @@ pub mod notifications {
     /// `Thread`, after a window or phone renames it or restores its automatic title.
     pub const THREAD_RENAMED: &str = "thread.renamed";
     pub const JOBS_CHANGED: &str = "jobs.changed";
+    pub const NOTES_CHANGED: &str = "notes.changed";
     pub const MEMORY_CHANGED: &str = "memory.changed";
     /// Ordered thread list after a save or removal in any window or phone.
     pub const THREADS_SAVED_CHANGED: &str = "threads.savedChanged";

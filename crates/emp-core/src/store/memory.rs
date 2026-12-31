@@ -727,7 +727,7 @@ mod tests {
                     target: target.clone(),
                     include: library().into_iter().map(|e| e.version).collect(),
                     learn: true,
-                    references: None,
+                    references: None, notes: None,
                 },
                 &target,
             )
@@ -793,7 +793,7 @@ mod tests {
         assert_eq!(s.memories(Some(Default::default())).unwrap().entries.len(), 1);
         let old = items.iter().find(|i| i.scope == project).unwrap().version.clone();
         let turn = MemoryTurn {
-            references: None,
+            references: None, notes: None,
             target: target.clone(),
             include: vec![old.clone()],
             learn: true,

@@ -15,6 +15,14 @@ const lib: MemoryLibrary = {
 };
 
 describe("preference selection", () => {
+  it("shares only selected note versions with one regular message", () => {
+    const notes = [{ id: "private", version: "rev1", title: "Sensitive title" }];
+    const turn = memoryTurn(lib, "Summarize this", { notes, skipRecall: true });
+    expect(turn).toEqual({ target: lib.target, notes: ["rev1"], include: [], learn: true });
+    expect(memoryTurn(lib, " /help", { notes })).toBeUndefined();
+    expect(memoryTurn(lib, "Summarize this", {})).not.toHaveProperty("notes");
+  });
+
   it("keeps archived design-only preferences out of project chats on older services", () => {
     const old: MemoryEntry = { ...glass, scope: { kind: "design", id: "retired" } };
     expect(recall({ ...lib, entries: [old, checks] }, "Improve the glass", { added: ["A"] })).toEqual([]);

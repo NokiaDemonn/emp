@@ -8,6 +8,8 @@ A local workspace for coding agents and terminals on macOS. Organize projects an
 
 - **Unified agent workspace:** Chat with coding-agent harnesses (pi, Hermes, Claude Code, Codex, Antigravity, Gemini, Cursor) and plain shells from one interface, with per-model reasoning effort and full terminal takeover.
 - **Spotlight pins & Saved threads:** Pin active threads to the frosted window rail and bookmark threads in a responsive Saved grid.
+- **Notes** (⌘⇧N) autosaves nested Markdown notes and checklists. Attach a note to a message or grant Suki read access to individual notes. Each subnote has its own sharing setting.
+- **Writing with Suki** turns typed thoughts or Mac dictation (⌘⇧M) into a draft or task list. Review and edit the suggestion before applying it, or undo the change.
 - **Shared memory, handoffs & comparisons:** Project-scoped preferences, approved reusable skills (`SKILL.md`), cross-agent handoffs and reviews, observed turn checks, and side-by-side worktree comparisons (see [design/HARNESS.md](design/HARNESS.md)).
 - **Live preview beside chat:** Open local dev servers, web pages, PDFs, or images beside the conversation with desktop/phone viewport fitting and macOS snapshot capture.
 - **Mac dictation & opt-in prompt coach:** On-device macOS speech recognition that stays active across app switches, plus optional prompt review (see [design/prompt-coach.md](design/prompt-coach.md)).

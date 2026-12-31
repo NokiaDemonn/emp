@@ -8,6 +8,7 @@ import { Agents } from "./views/Agents";
 import { ImportDoctor } from "./views/ImportDoctor";
 import { Welcome } from "./views/Welcome";
 import { NewThread } from "./views/NewThread";
+import { Notes } from "./views/Notes";
 import { Projects } from "./views/Projects";
 import { LayoutEditor } from "./views/LayoutEditor";
 import { MemoryNotice } from "./components/SharedMemory";
@@ -88,6 +89,9 @@ export function EmpWorkspace({ client, host, className, devices, inactive }: Emp
       host.registerCommand({ id: "emp.suki", title: "EMP: Ask Suki", keybinding: "Mod+/", run: () => store.getState().setSukiOpen(!store.getState().suki.open) }),
       host.registerCommand({ id: "emp.newThread", title: "EMP: New thread", keybinding: "Mod+N", run: () => s.setNewThreadOpen(true) }),
     ];
+    if (!host.remoteName) disposables.push(host.registerCommand({
+      id: "emp.notes", title: "EMP: Notes", keybinding: "Mod+Shift+N", run: () => s.showSection("notes"),
+    }));
     if (host.preview) disposables.push(host.registerCommand({
       id: "emp.preview", title: "EMP: Toggle preview", keybinding: "Mod+Shift+P", run: () => {
         const state = store.getState();
@@ -114,6 +118,10 @@ export function EmpWorkspace({ client, host, className, devices, inactive }: Emp
       store.getState().setNewThreadOpen(true);
     }
     const s = store.getState();
+    if (!host.remoteName && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      s.showSection("notes");
+    }
     if (host.preview && (e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
       e.preventDefault();
       if (s.previews[s.activeTab]) s.closePreview();
@@ -148,7 +156,7 @@ export function EmpWorkspace({ client, host, className, devices, inactive }: Emp
   if (inactive) return null;
   return (
     <WorkspaceProvider store={store} host={host} client={client}>
-      <Root devices={devices} className={className} hostKind={host.kind} theme={theme} idPrefix={idPrefix} onKeyDown={onKeyDown} />
+      <Root devices={devices} inactive={inactive} className={className} hostKind={host.kind} theme={theme} idPrefix={idPrefix} onKeyDown={onKeyDown} />
     </WorkspaceProvider>
   );
 }
@@ -156,6 +164,7 @@ export function EmpWorkspace({ client, host, className, devices, inactive }: Emp
 /** The root element: host theme first, then the user's own colour and layout on top. */
 function Root(props: {
   devices?: DeviceSwitcher;
+  inactive?: boolean;
   className?: string;
   hostKind: string;
   theme: Record<string, string>;
@@ -170,6 +179,17 @@ function Root(props: {
   const setDrawer = useWorkspace((s) => s.setDrawerOpen);
   const style = { ...props.theme, ...settingsStyle(settings) } as CSSProperties;
   const rootRef = useRef<HTMLDivElement>(null);
+  const activeTab = useWorkspace((s) => s.activeTab);
+  // A tab switch can remove the focused editor. Keep shortcuts reachable on
+  // pages without a composer, without taking focus from a host or another app.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root || props.inactive || kind === "orion-plugin") return;
+    const frame = requestAnimationFrame(() => {
+      if (root.ownerDocument.activeElement === root.ownerDocument.body) root.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTab, kind, props.inactive]);
   // null until measured: children render only once the layout is known (still before paint).
   const [measured, setCompact] = useState<boolean | null>(null);
   const compact = measured === true;
@@ -276,6 +296,7 @@ function Main({ inert, computer }: { inert: boolean; computer?: string }) {
         {active === "page:servers" && <Servers />}
         {active === "page:schedules" && <Schedules />}
         {active === "page:projects" && <Projects />}
+        {active === "page:notes" && !remoteName && <Notes />}
       </PreviewSplit>
       {sukiOpen && <SukiPanel />}
     </main>

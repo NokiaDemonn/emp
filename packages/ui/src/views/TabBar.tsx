@@ -9,7 +9,7 @@ import { marqueeHandlers } from "../lib/marquee";
 import { useHost, useWorkspace } from "../store/context";
 import { liveFor, type TabId } from "../store/workspace";
 
-const PAGE_TITLES: Record<string, string> = { agents: "Agents", terminals: "Terminals", servers: "Dev servers", schedules: "Scheduled", import: "Sources", projects: "Projects" };
+const PAGE_TITLES: Record<string, string> = { agents: "Agents", terminals: "Terminals", servers: "Dev servers", schedules: "Scheduled", import: "Sources", projects: "Projects", notes: "Notes" };
 
 function tabTitle(tab: TabId, titles: Record<string, string>): string {
   if (tab === "new") return "New thread";

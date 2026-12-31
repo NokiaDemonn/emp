@@ -8,8 +8,10 @@ import {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type KeyboardEvent,
 } from "react";
+import { useStore } from "zustand";
 import type { TranscriptItem } from "@emp/protocol";
 import { SukiAssignments } from "../components/Assignments";
 import { CommandCard, QuestionCards } from "../components/ChatCards";
@@ -34,6 +36,7 @@ import { isCopilotModel } from "../lib/models";
 import {
   IconClose,
   IconExpand,
+  IconNotes,
   IconPlus,
   IconSend,
   IconSettings,
@@ -44,7 +47,8 @@ import { folderLines, splitAttachments } from "../lib/attach";
 import { threadTitle } from "../store/threadTitles";
 import { cleanTitle, stripContext } from "../lib/format";
 import { formatShort } from "../lib/time";
-import { useWorkspace } from "../store/context";
+import { useHost, useWorkspace, useWorkspaceStore } from "../store/context";
+import { noteFromReply, sameText } from "../store/noteWriter";
 import { useCompact } from "../components/PhoneSheet";
 import { coordinatorAgent, liveFor, SUKI_DRAFT } from "../store/workspace";
 
@@ -201,6 +205,14 @@ function SukiTranscript() {
   }, [rows.length, partial?.text, suki.pending, working]);
 
   const empty = !suki.threadId && !suki.pending;
+  let last = rows.length - 1;
+  while (last >= 0) {
+    const row = rows[last];
+    if (row?.kind !== "item" || row.item.kind !== "system") break;
+    last--;
+  }
+  const tailRow = rows[last];
+  const reply = !working && !suki.sending && !partial && tailRow?.kind === "item" && tailRow.item.kind === "assistant" ? tailRow.item.text : "";
   return (
     <div ref={scrollRef} className="emp-suki__body" aria-live="polite">
       {empty && (
@@ -232,9 +244,64 @@ function SukiTranscript() {
       {rows.map((r, i) => (
         <SukiRow key={i} row={r} />
       ))}
+      {reply.trim() && suki.threadId && <SukiNoteActions key={suki.threadId} threadId={suki.threadId} text={reply} />}
       <LiveActivity suki partial={partial} status={working ? (suki.pending ? "Starting Suki…" : "Working") : null} />
     </div>
   );
+}
+
+/** Only a deliberate owner click can turn a completed reply into a note.
+ * Existing notes always go through the same review and version checks as dictation. */
+function SukiNoteActions({ text, threadId }: { text: string; threadId: string }) {
+  const store = useWorkspaceStore();
+  const host = useHost();
+  const book = useWorkspace((s) => s.notebook);
+  const inNotes = useWorkspace((s) => s.activeTab === "page:notes");
+  const { note, busy, saveError } = useStore(book.state);
+  const [error, fail] = useState("");
+  const [saving, setSaving] = useState(false);
+  if (host.remoteName) return null;
+
+  async function save(existing: boolean) {
+    if (saving || busy) return;
+    setSaving(true);
+    fail("");
+    try {
+      await book.restore();
+      const before = book.state.getState();
+      if (before.busy || before.saveError || !await book.flush()) {
+        fail("Finish saving your open note first.");
+        return;
+      }
+      const reply = noteFromReply(text);
+      if (existing && note) {
+        const current = book.state.getState().note;
+        if (!current || current.id !== note.id || !sameText(note, current) ||
+          !book.writer(current.id).reviewReply(current, reply, threadId)) {
+          fail("Check the open note and finish its current draft first.");
+          return;
+        }
+      } else {
+        await book.create(null, reply);
+        const latest = book.state.getState();
+        if (latest.error || latest.saveError || !latest.note || latest.note.id === before.note?.id) {
+          fail(latest.error || latest.saveError || "Couldn’t save this note. Try again.");
+          return;
+        }
+      }
+      store.getState().setSukiOpen(false);
+      store.getState().showSection("notes");
+    } finally { setSaving(false); }
+  }
+
+  return <div className="emp-suki-note-actions">
+    <button type="button" className="emp-button emp-button--ghost" title="Save this reply as a new private note"
+      disabled={busy || saving} onClick={() => void save(false)}><IconNotes />Save as note</button>
+    {inNotes && note && <button type="button" className="emp-button emp-button--ghost"
+      title="Compare this reply with the open note" disabled={busy || saving || !!saveError}
+      onClick={() => void save(true)}>Review in note</button>}
+    {error && <span role="alert">{error}</span>}
+  </div>;
 }
 
 type Row =

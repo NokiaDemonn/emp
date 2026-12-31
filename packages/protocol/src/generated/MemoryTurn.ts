@@ -13,4 +13,8 @@ include: Array<string>,
 /**
  * The daemon reads the current file again. Text from the preview never goes on trust.
  */
-references?: Array<CodeReference>, learn: boolean, };
+references?: Array<CodeReference>, 
+/**
+ * Exact note versions chosen for this message. No automatic recall.
+ */
+notes?: Array<string>, learn: boolean, };

@@ -9,6 +9,9 @@ import {
   type AgentProfile,
   type AgentSaveParams,
   type MemoryTarget,
+  type NoteSuggestParams,
+  type NoteRevision,
+  type NoteWrite,
   type MemoryEdit,
   type MemoryTurn,
   type TurnReport,
@@ -26,6 +29,7 @@ import {
   type ScheduleWhen,
 } from "@emp/protocol";
 import type { Transport, TransportCloseInfo, TransportFactory } from "../transport";
+import { DemoNotes } from "./notes";
 import { DemoMemory } from "./memory";
 import { createDemoFixture, type MockFixture } from "./fixture";
 
@@ -134,6 +138,7 @@ export class MockTransport implements Transport {
  */
 export class MockServer {
   #memory = new DemoMemory();
+  #notes = new DemoNotes();
   #reports = new Map<string, TurnReport[]>();
   readonly fixture: MockFixture;
   readonly options: MockServerOptions;
@@ -256,6 +261,21 @@ export class MockServer {
           start: 1, end: 3, declaration: true, text: "export function panelTint(highlight: string) {\n  return highlight;\n}",
         }] : [], limited: false };
       }
+      case "notes.suggest":
+        return this.#notes.suggest(params as NoteSuggestParams);
+      case "notes.list":
+        return this.#notes.list(String(p.query ?? ""));
+      case "notes.get":
+        return this.#notes.get(String(p.id));
+      case "notes.save": {
+        const n = this.#notes.save(params as NoteWrite);
+        this.notifyAll("notes.changed", null);
+        return n;
+      }
+      case "notes.delete":
+        this.#notes.remove(params as NoteRevision);
+        this.notifyAll("notes.changed", null);
+        return null;
       case "memory.list":
         return this.#memory.list(null);
       case "memory.preview": {
@@ -885,6 +905,7 @@ export class MockServer {
   #attachments = new Map<string, { id: string; name: string; mime: string | null; size: number; path: string }>();
 
   #send(p: Json): LiveThread {
+    const notes = this.#notes.selected((p.memory as MemoryTurn | undefined)?.notes ?? []);
     const t = this.#thread(p);
     const text = this.#withAttachments(p);
     if (!text) throw new RpcFailure(RPC_ERROR_CODES.INVALID_PARAMS, "empty message");
@@ -920,7 +941,7 @@ export class MockServer {
       const reports = this.#reports.get(t.id) ?? [];
       const refs = intent?.references ?? [];
       const preferences = intent?.include.length ?? 0;
-      const added = [...refs.map(() => "export function panelTint(highlight: string) { return highlight; }"),
+      const added = [...notes, ...refs.map(() => "export function panelTint(highlight: string) { return highlight; }"),
         ...this.#memory.entries.filter((m) => intent?.include.includes(m.version)).map((m) => m.text)].join("\n");
       reports.unshift({
         id: "demo-" + (reports.length + 1), at: Date.now(), inputBytes: new TextEncoder().encode(text).length,
@@ -938,6 +959,7 @@ export class MockServer {
   }
 
   #start(p: Json): Thread {
+    this.#notes.selected((p.memory as MemoryTurn | undefined)?.notes ?? []);
     const agent = this.fixture.agents.find((a) => a.id === p.agentId);
     if (!agent) throw new RpcFailure(RPC_ERROR_CODES.NOT_FOUND, "no such agent");
     const now = Date.now();

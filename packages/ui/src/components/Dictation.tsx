@@ -13,13 +13,23 @@ interface Capture {
   end: number;
 }
 
+/** A non-chat editor can supply its own per-instance scratch text. */
+interface DictationField {
+  label: string;
+  reveal(): void;
+  read(): string;
+  write(text: string): void;
+}
+
 /** Keep spoken text in the same draft as typed text. Interruptions stop the mic,
  * but only an explicit Cancel or Escape rolls back the user's dictation. */
 export function useDictation(
-  key: string, input: RefObject<HTMLTextAreaElement | null>, disabled: boolean, suki = false,
+  key: string, input: RefObject<HTMLTextAreaElement | null>, disabled: boolean, suki = false, field?: DictationField,
 ) {
   const { dictate } = useHost();
   const store = useWorkspaceStore();
+  const read = () => field ? field.read() : store.getState().draftTexts[key] ?? "";
+  const write = (value: string) => field ? field.write(value) : store.getState().setDraftText(key, value);
   const covered = useWorkspace((s) => !!s.settingsPage || s.layoutEditing || s.drawerOpen || (!suki && s.suki.open));
   const enabled = !!dictate && !disabled && !covered;
   const capture = useRef<Capture | null>(null);
@@ -58,9 +68,8 @@ export function useDictation(
 
   function cancel() {
     const take = capture.current;
-    const state = store.getState();
-    if (take?.edit && state.draftTexts[key] === take.edit.text) {
-      state.setDraftText(key, take.original);
+    if (take?.edit && read() === take.edit.text) {
+      write(take.original);
       take.edit = undefined;
     }
     reset();
@@ -77,6 +86,10 @@ export function useDictation(
     if (capture.current) return phase === "starting" ? cancel() : finish();
     const el = input.current;
     if (!enabled || !dictate || !el) return;
+    // A hidden scratch field may retain a selection from the previous visit.
+    // Start another take at the end unless the owner has a visible selection.
+    if (field && el.closest("[hidden]")) el.setSelectionRange(el.value.length, el.value.length);
+    field?.reveal();
     const take: Capture = { original: el.value, start: el.selectionStart, end: el.selectionEnd };
     capture.current = take;
     setPhase("starting");
@@ -90,15 +103,14 @@ export function useDictation(
         if (kind === "listening" || kind === "finishing") return setPhase(kind);
         // The recognizer can revise the current phrase. Always splice its
         // complete text into the original selection, never into the last edit.
-        const state = store.getState();
-        if ((state.draftTexts[key] ?? "") !== (take.edit?.text ?? take.original)) {
+        if (read() !== (take.edit?.text ?? take.original)) {
           reset("The draft changed. Please dictate again.");
           take.session?.cancel();
           return;
         }
         if (text.trim()) {
           take.edit = insertSpeech(take.original, take.start, take.end, text);
-          state.setDraftText(key, take.edit.text);
+          write(take.edit.text);
         }
         if (kind === "final") reset();
       });
@@ -123,14 +135,14 @@ export function useDictation(
     }
   }
 
-  const label = phase === "starting" ? "Cancel dictation" : phase ? "Finish dictation" : "Dictate message";
+  const label = phase === "starting" ? "Cancel dictation" : phase ? "Finish dictation" : field?.label ?? "Dictate message";
   const active = phase !== null;
   const button = dictate && (
     <button
-      type="button" className="emp-icon-button emp-mic" aria-label={label} title={label + " (⌘⇧M)"}
+      type="button" className={field ? "emp-button emp-button--ghost emp-voice-note" : "emp-icon-button emp-mic"} aria-label={label} title={label + " (⌘⇧M)"}
       aria-pressed={active} aria-keyshortcuts="Meta+Shift+M" disabled={!enabled || phase === "finishing"} onClick={toggle}
     >
-      <IconMic />
+      <IconMic />{field && <span>{active ? "Stop" : "Dictate"}</span>}
     </button>
   );
   const status = active ? (

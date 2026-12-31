@@ -20,6 +20,7 @@ mod live;
 mod mcp;
 mod memory;
 mod models;
+mod note_writer;
 mod open_file;
 mod phone;
 mod rpc;
@@ -68,6 +69,8 @@ enum Command {
     Doctor,
     /// Review JSON on stdin without opening the store or interrupting a running daemon.
     ReviewPrompt,
+    /// Suggest note text over stdin. This does not open the database or a chat.
+    SuggestNote,
     /// Validate a local document or a relative website resource for the Mac viewer.
     PreviewFile {
         #[arg(long)]
@@ -117,6 +120,13 @@ async fn main() -> Result<()> {
             use std::io::Read;
             let params = serde_json::from_reader(std::io::stdin().take(64 * 1024))?;
             println!("{}", serde_json::to_string(&coach::review(params).await?)?);
+            Ok(())
+        }
+        Command::SuggestNote => {
+            use std::io::Read;
+            let params = serde_json::from_reader(std::io::stdin().take(1024 * 1024))?;
+            let result = note_writer::suggest(params).await;
+            println!("{}", serde_json::to_string(&result)?);
             Ok(())
         }
         Command::Doctor => {

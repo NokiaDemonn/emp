@@ -7,6 +7,7 @@ export type MemoryChoice = {
   handoff?: HandoffOrigin;
   originTitle?: string;
   references?: CodeExcerpt[];
+  notes?: { id: string; title: string; version: string }[];
   skipAutoCode?: boolean;
   skipLearning?: boolean;
   skipRecall?: boolean;
@@ -73,6 +74,7 @@ export function memoryTurn(library: MemoryLibrary | null, text: string, choice: 
   if (!library?.target || text.trimStart().startsWith("/")) return undefined;
   return {
     target: library.target,
+    ...(choice.notes?.length ? { notes: choice.notes.map((n) => n.version) } : {}),
     include: recall(library, text, choice).map((item) => item.version),
     learn: library.policy.learning && !choice.external && !choice.skipLearning,
   };

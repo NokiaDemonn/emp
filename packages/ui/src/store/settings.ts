@@ -19,7 +19,7 @@ const LEGACY_ACCENTS: Record<string, string> = {
 };
 
 /** Always shown in this order above Spotlight when enabled. */
-export const SIDEBAR_NAV = ["suki", "new", "preview"] as const;
+export const SIDEBAR_NAV = ["suki", "new", "preview", "notes"] as const;
 export const NAV_IDS = [...SIDEBAR_NAV, "terminals", "servers", "schedules", "projects", "agents", "sources", "settings"] as const;
 export type NavId = (typeof NAV_IDS)[number];
 
@@ -31,6 +31,7 @@ export const NAV_LABELS: Record<NavId, string> = {
   suki: "Suki",
   new: "New thread",
   preview: "Preview",
+  notes: "Notes",
   terminals: "Terminals",
   servers: "Dev servers",
   schedules: "Scheduled",

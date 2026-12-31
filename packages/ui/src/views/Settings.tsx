@@ -177,6 +177,7 @@ const ROWS: Record<string, { page: PageId; title: string; description?: string; 
 
 const SHORTCUTS: [string, string[]][] = [
   ["New thread", ["⌘", "N"]],
+  ["Notes", ["⌘", "⇧", "N"]],
   ["Search threads", ["⌘", "K"]],
   ["Settings", ["⌘", ","]],
   ["Layout editor", ["⌘", "⇧", "\\"]],

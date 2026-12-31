@@ -15,6 +15,7 @@ use crate::now_ms;
 
 mod jobs;
 pub mod memory;
+mod notes;
 
 const MIGRATIONS: &[&str] = &[
     // 1 — initial schema
@@ -280,6 +281,15 @@ const MIGRATIONS: &[&str] = &[
         id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, active INTEGER NOT NULL, payload TEXT NOT NULL
     );
     CREATE INDEX agent_jobs_recent ON agent_jobs(active,created_at);",
+    // 28 — owner-authored notes. Nested notes survive deletion of a parent.
+    "CREATE TABLE notes (
+        id TEXT PRIMARY KEY, version TEXT NOT NULL UNIQUE,
+        parent_id TEXT REFERENCES notes(id) ON DELETE RESTRICT,
+        title TEXT NOT NULL, body TEXT NOT NULL,
+        suki INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX notes_parent ON notes(parent_id);
+    CREATE INDEX notes_recent ON notes(updated_at DESC);",
 ];
 
 /// Access the owner gave one chat beyond its agent's defaults, re-applied each time EMP starts
@@ -1436,7 +1446,7 @@ mod tests {
         let original = s.memories(None).unwrap().entries.remove(0);
         let change = s.record_memories(&t, Harness::Codex, &first, &[], Some(new)).unwrap().unwrap();
         assert_eq!(change.conflicts_with.as_ref(), Some(&original.version));
-        let request = MemoryTurn { target: second.clone(), include: vec![change.version.clone(), original.version.clone()], references: None, learn: false };
+        let request = MemoryTurn { target: second.clone(), include: vec![change.version.clone(), original.version.clone()], references: None, notes: None, learn: false };
         let delivered = s.memory_selection(&request, &second).unwrap();
         assert_eq!(delivered.len(), 1);
         assert_eq!(delivered[0].text, old);
@@ -1492,7 +1502,7 @@ mod tests {
         let b = s.memory_target(&second).unwrap();
         let c = s.memory_target(&other).unwrap();
         assert!(s.memories(Some(c.clone())).unwrap().entries.is_empty());
-        let turn = MemoryTurn { references: None, target: b.clone(), include: vec![saved.version.clone()], learn: false };
+        let turn = MemoryTurn { references: None, notes: None, target: b.clone(), include: vec![saved.version.clone()], learn: false };
         let picked = s.memory_selection(&turn, &b).unwrap();
         assert_eq!(picked[0].text, text);
         assert!(s.memory_selection(&turn, &c).unwrap().is_empty());
